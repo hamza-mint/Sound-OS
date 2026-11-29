@@ -32,6 +32,23 @@ except Exception:
     APP_CONFIG = {"apps": {}, "folders": {}}
 
 
+_ALLOWED_APPS_CACHE = None
+
+
+def _allowed_app_names() -> set:
+    """Lower-cased `allowed_apps` of safety/allowlist.json, so the executor enforces the SAME policy as Safety even
+    when it is called directly. If the file cannot be read, nothing outside apps.json is allowed."""
+    global _ALLOWED_APPS_CACHE
+    if _ALLOWED_APPS_CACHE is None:
+        try:
+            path = Path(__file__).resolve().parent.parent / "safety" / "allowlist.json"
+            with open(path, "r", encoding="utf-8") as f:
+                _ALLOWED_APPS_CACHE = {str(a).strip().lower() for a in json.load(f).get("allowed_apps", [])}
+        except Exception:
+            _ALLOWED_APPS_CACHE = set()
+    return _ALLOWED_APPS_CACHE
+
+
 def _find_app(app_name: str) -> Tuple[str, Dict[str, Any]] | None:
     """Finds app config by canonical name or alias (Arabic/English)."""
     if not app_name:
@@ -53,6 +70,8 @@ def _find_app(app_name: str) -> Tuple[str, Dict[str, Any]] | None:
     # looks like a plain program name. No path ("/x/y"), no flag ("--help"), no spaces: defense in depth in
     # case execute() is ever called without the safety layer in front of it.
     if not _SAFE_BINARY.fullmatch(app_clean):
+        return None
+    if app_clean not in _allowed_app_names():       # same allowlist as the Safety layer (safety/allowlist.json)
         return None
     return app_clean, {
         "cmd": [app_clean],
@@ -346,8 +365,11 @@ def _handle_send_message(params: dict, lang: str, dry_run: bool) -> Tuple[bool, 
         target += f"?body={urllib.parse.quote(msg_text)}"
     ok, err = actions.launch_app({"cmd": ["xdg-open", target], "process": "", "aliases": []})
     if ok:
-        msg = (f"Message ready for {recipient}." if recipient else "Messaging app opened.") if lang == "en" \
-              else (f"جاهز للإرسال إلى {recipient}." if recipient else "فُتح تطبيق الرسائل.")
+        # This only OPENS a draft in the mail app (mailto:); nothing is sent until the user presses Send there.
+        msg = (f"Opened a draft for {recipient} in your mail app (not sent yet)." if recipient
+               else "Opened your mail app (nothing was sent).") if lang == "en" \
+              else (f"فتحت مسودة إلى {recipient} في تطبيق البريد (لم تُرسل بعد)." if recipient
+                    else "فتحت تطبيق البريد (لم يتم إرسال أي شيء).")
     else:
         msg = (f"Failed to open messaging app: {err}" if lang == "en"
                else f"فشل فتح تطبيق الرسائل: {err}")
@@ -454,8 +476,10 @@ def execute(command: dict) -> dict:
             return {"success": False, "message": msg}
 
         # Execute handler with timeout enforcement
-        timeout_msg_en = "Command execution timed out."
-        timeout_msg_ar = "انتهت مهلة تنفيذ الأمر."
+        # A timeout only means "no answer in time": the worker thread is NOT cancelled and the action may still
+        # complete, so the message must not claim that it was stopped.
+        timeout_msg_en = "Command execution timed out waiting for a result; it may still be running (it was not cancelled)."
+        timeout_msg_ar = "انتهت مهلة انتظار النتيجة، وقد يكون الأمر لا يزال يعمل (لم يتم إلغاؤه)."
         timeout_msg = timeout_msg_en if lang == "en" else timeout_msg_ar
 
         success, message = _run_with_timeout(handler, _MAX_EXECUTION_SECS, params, lang, dry_run)

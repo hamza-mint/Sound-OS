@@ -3,6 +3,7 @@ Sound OS - Executor Action Implementations (v2 Enhanced)
 Safe command execution for Ubuntu (X11 / Xorg).
 Follows CONTRACT.md: No shell=True, safe argument lists, never raises exceptions.
 """
+import json
 import os
 import shutil
 import socket
@@ -236,9 +237,12 @@ def _try_focus_window(proc_name: str) -> bool:
 
     # 1. wmctrl (X11)
     if shutil.which("wmctrl"):
-        ok, _ = _run_subcommand(["wmctrl", "-a", proc_name])
-        if ok:
-            return True
+        # -x matches the window CLASS (close to the process name, e.g. "Navigator.firefox"); plain -a matches the
+        # window TITLE, which for most apps never contains the process name.
+        for args in (["wmctrl", "-x", "-a", proc_name], ["wmctrl", "-a", proc_name]):
+            ok, _ = _run_subcommand(args)
+            if ok:
+                return True
 
     # 2. KDE KWin DBus (Wayland & X11)
     if shutil.which("gdbus") and os.environ.get("XDG_CURRENT_DESKTOP") == "KDE":
@@ -302,7 +306,10 @@ def launch_app(app_config: Dict[str, Any]) -> Tuple[bool, str]:
     fallback_candidates = app_config.get("fallback_cmds", []) + app_config.get("fallbacks", [])
     for fb_cmd in fallback_candidates:
         if fb_cmd and isinstance(fb_cmd, list) and shutil.which(fb_cmd[0]):
-            return _spawn_detached(fb_cmd)
+            ok, msg = _spawn_detached(fb_cmd)
+            if ok and cmd and fb_cmd[0] != cmd[0]:           # never swap programs silently
+                msg = f"{msg} ('{cmd[0]}' is not installed, so '{fb_cmd[0]}' was opened instead.)"
+            return ok, msg
 
     if cmd:
         return _spawn_detached(cmd)
@@ -448,6 +455,31 @@ def open_directory(folder_path_str: str) -> Tuple[bool, str]:
     return _spawn_detached(_file_manager_cmd(str(path)))
 
 
+def _created_registry_path() -> Path:
+    base = Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share"))
+    return base / "soundos" / "created_files.json"
+
+
+def _load_created() -> set:
+    """Absolute paths of files that Sound OS itself created (the only files outside ~/SoundOS_Files it may delete)."""
+    try:
+        with open(_created_registry_path(), "r", encoding="utf-8") as f:
+            return {str(p) for p in json.load(f)}
+    except Exception:
+        return set()
+
+
+def _save_created(paths: set) -> None:
+    try:
+        reg = _created_registry_path()
+        reg.parent.mkdir(parents=True, exist_ok=True)
+        tmp = reg.with_suffix(".tmp")
+        tmp.write_text(json.dumps(sorted(paths), ensure_ascii=False), encoding="utf-8")
+        tmp.replace(reg)
+    except Exception:
+        pass                                   # a registry problem must never break file creation
+
+
 def create_user_file(filename: str = "new_file.txt") -> Tuple[bool, str]:
     """Create a new empty file inside the user's home directory (~).
 
@@ -469,6 +501,7 @@ def create_user_file(filename: str = "new_file.txt") -> Tuple[bool, str]:
 
     try:
         target_file.touch(exist_ok=False)
+        _save_created(_load_created() | {str(target_file.resolve())})
         return True, f"File '{clean_name}' created at {dest_dir}."
     except Exception as exc:
         return False, f"Failed to create file: {exc}"
@@ -484,11 +517,23 @@ def delete_user_file(filename: str, dry_run: bool = False) -> Tuple[bool, str]:
 
     dest_dir = Path(os.environ.get("SOUNDOS_FILES_DIR", str(Path.home()))).expanduser()
     target_file = dest_dir / filename
-    if not target_file.exists():
+    if not (target_file.exists() or target_file.is_symlink()):
         target_file = SAFE_FILES_DIR / filename
 
-    if not target_file.exists():
+    if not (target_file.exists() or target_file.is_symlink()):
         return False, f"File '{filename}' does not exist in {dest_dir}."
+
+    # One policy (CONTRACT.md rule 5): only a plain FILE that is either inside ~/SoundOS_Files, or that Sound OS
+    # itself created earlier (files made by "create file" land in ~). The full path is resolved first, so symlinks
+    # and traversal cannot escape; any other file in the home folder is refused.
+    if target_file.is_symlink() or not target_file.is_file():
+        return False, f"'{filename}' is not a regular file; refusing to delete it."
+    real = target_file.resolve()
+    in_sandbox = SAFE_FILES_DIR.resolve() in real.parents
+    created_by_us = str(real) in _load_created()
+    if not (in_sandbox or created_by_us):
+        return False, (f"'{filename}' was not created by Sound OS and is not inside {SAFE_FILES_DIR}; "
+                       "refusing to delete it.")
 
     if dry_run:
         return True, f"[DRY-RUN] Simulated trash deletion of {target_file}."
@@ -498,6 +543,7 @@ def delete_user_file(filename: str, dry_run: bool = False) -> Tuple[bool, str]:
 
     ok, out = _run_subcommand(["gio", "trash", str(target_file)])
     if ok:
+        _save_created(_load_created() - {str(real)})
         return True, f"File '{filename}' moved to trash."
     return False, f"Trash deletion failed: {out}"
 

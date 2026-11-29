@@ -2,18 +2,18 @@
   "apps": {
     "firefox": {
       "cmd": ["firefox"],
-      "fallback_cmds": [["firefox"], ["google-chrome"], ["chromium-browser"], ["xdg-open", "http://"]],
-      "fallbacks": [["firefox-esr"], ["librewolf"], ["waterfox"]],
+      "fallback_cmds": [["firefox"]],
+      "fallbacks": [["firefox-esr"]],
       "process": "firefox",
-      "process_fallbacks": ["firefox-esr", "librewolf"],
+      "process_fallbacks": ["firefox-esr"],
       "aliases": ["firefox", "browser", "web browser", "المتصفح", "فايرفوكس", "متصفح", "فيرفوكس", "فاير فوكس", "mozilla"]
     },
     "chrome": {
       "cmd": ["google-chrome"],
-      "fallback_cmds": [["google-chrome"], ["google-chrome-stable"], ["chromium"], ["chromium-browser"], ["firefox"], ["xdg-open", "http://"]],
-      "fallbacks": [["google-chrome-stable"], ["chromium"], ["chromium-browser"], ["brave-browser"]],
+      "fallback_cmds": [["google-chrome"], ["google-chrome-stable"]],
+      "fallbacks": [["google-chrome-stable"]],
       "process": "chrome",
-      "process_fallbacks": ["google-chrome", "chrome", "chromium", "brave"],
+      "process_fallbacks": ["google-chrome", "chrome"],
       "aliases": ["chrome", "google chrome", "chromium", "كروم", "جوجل كروم"]
     },
     "terminal": {
