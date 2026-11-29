@@ -57,6 +57,7 @@ SETTINGS = dict(
     wobble_hz=9.0,
     pause=0.3,         # seconds of silence after each sentence
     lead=0.6,          # seconds of silence before the voice starts
+    tail=0.35,         # seconds of silence after the last word: the sound card can clip the very end
 )
 HOP = 0.02             # the mouth level is measured every 20 ms
 BUBBLE = True          # also show what he says in his speech bubble
@@ -300,6 +301,7 @@ def _make(text, voice_name, path, settings):
     if rate is None:
         return None
     pieces.insert(0, np.zeros(int(rate * settings["lead"]), dtype=np.int16))
+    pieces.append(np.zeros(int(rate * settings.get("tail", 0.0)), dtype=np.int16))
     samples = np.concatenate(pieces)
     tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"     # write whole, then swap in: no half files
     _write_wav(tmp, samples, rate)
@@ -421,11 +423,16 @@ def _play(samples_path, samples, rate, gen, text=""):
 def _run_worker():
     global _pending
     while True:
-        text, lang, gen = _q.get()
+        text, lang, gen, deadline = _q.get()
         try:
             if gen == _gen:
+                t_start = time.perf_counter()
                 made = render(text, lang, gen)
-                if made is not None and gen == _gen:
+                if os.environ.get("DAVE_DEBUG"):
+                    print(f"[voice] {lang}: made in {time.perf_counter() - t_start:.1f} s: {text[:40]!r}", flush=True)
+                if deadline is not None and time.perf_counter() > deadline:
+                    pass                                     # a greeting or click line that came too late: skip it
+                elif made is not None and gen == _gen:
                     _play(made[0], made[1], made[2], gen, text)
                 elif made is None and gen == _gen:        # no sound possible: at least show the words
                     seconds = max(2.0, 0.07 * len(text))
@@ -444,7 +451,7 @@ def _run_worker():
 # =====================================================================
 #  Public functions
 # =====================================================================
-def speak(text, lang=None) -> bool:
+def speak(text, lang=None, patience=None) -> bool:
     """Dave says `text` in `lang` ('en', 'ar', 'ar-EG'... or None / 'auto' to guess it from the
     letters). Returns at once; the speech plays in the background and also appears in his
     speech bubble. Several calls play one after the other. His own words (bubbles, menu)
@@ -452,7 +459,12 @@ def speak(text, lang=None) -> bool:
 
     Returns False only if nothing at all can be done (numpy missing), so that the caller
     can fall back to printing. A language with no voice yet (e.g. Arabic) still shows the
-    words in his bubble, silently."""
+    words in his bubble, silently.
+
+    `patience` (seconds) is for small talk such as his greeting and click lines: if he is already
+    busy talking, the line is skipped, and if it is not ready to play within `patience` seconds
+    it is skipped too (a "hi" that arrives ten seconds late is worse than none). Leave it out
+    for real answers: those always wait their turn."""
     global _pending, _worker
     try:
         if text is None:
@@ -466,14 +478,26 @@ def speak(text, lang=None) -> bool:
         lang = resolve_lang(text, lang)
         _tell_language(lang)
         with _lock:
+            if patience is not None and _pending > 0:
+                return True                      # small talk never queues up behind something else
             _pending += 1
             if _worker is None or not _worker.is_alive():
                 _worker = threading.Thread(target=_run_worker, daemon=True)
                 _worker.start()
-        _q.put((text, lang, _gen))
+        _q.put((text, lang, _gen, None if patience is None else time.perf_counter() + float(patience)))
         return True
     except Exception:
         return False
+
+
+def preload_arabic() -> None:
+    """Start loading SILMA in the background NOW (without speaking), so the first Arabic reply
+    does not have to wait for the model. Safe to call many times; never raises."""
+    try:
+        if SILMA and np is not None:
+            threading.Thread(target=_silma_client, daemon=True).start()
+    except Exception:
+        pass
 
 
 def _warm_one(text, lang):

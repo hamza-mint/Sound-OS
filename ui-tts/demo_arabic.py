@@ -25,6 +25,7 @@ def engine(rate):
 
 
 def main():
+    voice.preload_arabic()                             # start loading SILMA right away
     print("The first Arabic line has to load SILMA, so it takes a while. Later ones are faster.\n")
     for lang, text in LINES:
         started = time.perf_counter()

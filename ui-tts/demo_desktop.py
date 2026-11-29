@@ -53,8 +53,9 @@ def main():
     dave.on_heard("افتح المتصفح", "ar")           # the language the recognizer detected
     time.sleep(2)
     dave.on_done(True)
+    print("(the first Arabic line waits for SILMA to load: be patient, this can take minutes)")
     speak("تم فتح المتصفح.", "ar")
-    wait_until_quiet()
+    wait_until_quiet(limit=600)
     time.sleep(1)
 
     print("...and back to English, on the fly:")

@@ -32,6 +32,7 @@ import time
 from .dave_strings import detect_language, normalize_lang, t
 
 SPEAK_OWN_LINES = True        # Dave says his own greeting and click lines out loud
+SMALL_TALK_PATIENCE = 4.0     # his greeting / click lines are skipped if they cannot play within this many seconds
 WARM_DELAY = 5.0              # seconds to wait before preparing his other lines (keeps his entrance smooth)
 
 _language = "en"              # the language Dave is using right now
@@ -86,17 +87,24 @@ def _on_window_event(event):
     text = event.get("speak")
     if text and SPEAK_OWN_LINES:
         from . import dave_voice
-        dave_voice.speak(text, event.get("lang") or _language)
+        dave_voice.speak(text, event.get("lang") or _language, patience=SMALL_TALK_PATIENCE)
 
 
 def _warm_voice():
-    """Get his own lines ready while the window starts, so they play instantly."""
+    """Get his own lines ready while the window starts, so they play instantly.
+    English first (light); SILMA only starts loading after that, so the two never fight over the CPU."""
     try:
         time.sleep(WARM_DELAY)                  # not while he is flying in: Piper uses a lot of CPU
         from . import dave_voice
-        for lang in dave_voice.VOICES:
+        langs = sorted(dave_voice.VOICES, key=lambda lg: lg != "en")      # "en" first
+        for lang in langs:
+            if lang != "en":
+                dave_voice.preload_arabic()     # SILMA loads now, even when his lines are already cached
             for line in (t("greeting", lang),) + tuple(t("click", lang)):
-                dave_voice.warm(line, lang)
+                if lang == "en":
+                    dave_voice._warm_one(line, lang)       # one at a time, finished before SILMA starts
+                else:
+                    dave_voice.warm(line, lang)
     except Exception:
         pass
 
