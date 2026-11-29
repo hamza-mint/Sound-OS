@@ -153,6 +153,20 @@ _TALK_ABOUT_PREFIX_RE = re.compile(
 # --------------------------------------------------------------------------- #
 # Wake phrase detection via STT + Energy/Enter fallback
 # --------------------------------------------------------------------------- #
+_WEAK_NAME_WORDS = {"day", "they", "theyve", "date", "deaf"}      # how Whisper often mishears "Dave"
+_CALL_PREFIXES = {"hey", "hay", "hi", "ok", "okay", "ya"}
+
+
+def _weak_wake_call(words) -> bool:
+    """True for a clip that is plausibly "Dave" misheard as a common word: only that word (+ one more), or an
+    explicit "hey/hi/ok <weak word>" opening. Never a weak word buried inside a sentence."""
+    if not any(w in _WEAK_NAME_WORDS for w in words):
+        return False
+    if len(words) <= 2:
+        return True
+    return words[0] in _CALL_PREFIXES and words[1] in _WEAK_NAME_WORDS
+
+
 def _is_wake_word(text: str) -> bool:
     """Check if recognized speech contains wake word trigger with robust phonetic & dialect support."""
     if not text:
@@ -177,10 +191,16 @@ def _is_wake_word(text: str) -> bool:
 
     # 2. Individual name tokens (English + Arabic speech variants of Dave)
     name_tokens = {
-        "dave", "daves", "dev", "david", "dafe", "deaf", "day", "they", "theyve", "date",
+        "dave", "daves", "dev", "david", "dafe",
         "ديف", "دايف", "ديب", "ديفيد", "ضيف", "الديف", "ديڤ", "داف", "ديفز"
     }
     if any(w in name_tokens for w in words):
+        return True
+
+    # Whisper often writes "Dave" as day / they / date / deaf. Those are ordinary English words, so they only count
+    # as a call when the clip is just that (<= 2 words: "day", "hey day") or it starts with "hey/hi/ok <weak word>"
+    # ("hey day, volume up"). Inside a sentence ("have a nice day", "what day is it") they never wake Dave.
+    if _weak_wake_call(words):
         return True
 
     # 3. Substring match for 'dav' or 'ديف'
@@ -192,16 +212,17 @@ def _is_wake_word(text: str) -> bool:
         "dave", "hey dave", "hay dave", "hi dave", "hello dave", "ok dave", "ya dave",
         "dev", "hey dev", "hay dev", "hi dev",
         "david", "hey david", "hay david", "hi david",
-        "day", "hey day", "hay day",
         "jarvis", "hey jarvis", "hi jarvis",
         "sound os", "soundos",
         "ديف", "دايف", "هاي ديف", "هي ديف", "يا ديف", "الو ديف", "ياعم ديف", "يا عم ديف"
     ]
-    if any(t in clean for t in triggers):
+    # Latin triggers must be WHOLE words ("dev" must not fire inside "device" or "developer").
+    if any((re.search(r"(?<![a-z0-9])" + re.escape(t) + r"(?![a-z0-9])", clean) if t.isascii() else t in clean)
+           for t in triggers):
         return True
 
     # 5. Regex pattern matching (prefix + name)
-    if re.search(r"\b(hey|hay|hi|ay|hello|ok|ya|yah)?\s*(dave|dev|david|dafe|day|date|deaf)\b", clean):
+    if re.search(r"\b(hey|hay|hi|ay|hello|ok|ya|yah)?\s*(dave|dev|david|dafe)\b", clean):
         return True
     if re.search(r"\b(هاي|هي|يا|الو|ياعم|يا عم)?\s*(ديف|دايف|ديب|ضيف|ديڤ)\b", clean):
         return True
@@ -535,23 +556,28 @@ def _wait_enter_only() -> None:
 # --------------------------------------------------------------------------- #
 # Public API
 # --------------------------------------------------------------------------- #
-def wait_for_wake_word() -> None:
-    """Block until the wake word (or fallback trigger) is detected. Never raises."""
+def wait_for_wake_word() -> bool:
+    """Block until the wake word (or fallback trigger) is detected. Never raises.
+
+    Returns True when an activation was really confirmed (wake word, direct command or Enter) and False when the
+    listener FAILED (microphone/model error): the caller must not treat a failure as "Dave was called"."""
     try:
         model = _load_oww()
         if model is not None:
             try:
                 if _wait_openwakeword(model):
-                    return
+                    return True
             except Exception as exc:
                 _log(f"openwakeword loop failed: {exc}")
         if _wait_phrase_or_enter():
-            return
+            return True
         _wait_enter_only()
+        return True
     except Exception as exc:
         _log(f"wait_for_wake_word error: {exc}")
         try:
             time.sleep(0.5)
         except Exception:
             pass
+        return False
 

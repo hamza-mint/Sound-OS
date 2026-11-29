@@ -1,5 +1,6 @@
 {
   "min_confidence": 0.65,
+  "min_confidence_safe": 0.0,
   "confirmation_timeout_sec": 5.0,
   "dangerous_cooldown_sec": 30.0,
   "safe_intents": [

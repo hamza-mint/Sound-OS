@@ -9,6 +9,12 @@ import sys
 import threading
 import time
 
+from envfile import load_env_file
+
+_ENV_LOADED = load_env_file()          # the .env that .env.example asks you to create; shell variables win
+if _ENV_LOADED:
+    print(f"[Sound OS] .env loaded: {', '.join(_ENV_LOADED)}", flush=True)
+
 if sys.platform.startswith("linux") and "DISPLAY" in os.environ and "QT_QPA_PLATFORM" not in os.environ:
     os.environ["QT_QPA_PLATFORM"] = "xcb"
 
@@ -86,7 +92,7 @@ def _setup_llm(block=True):
         threading.Thread(target=work, daemon=True).start()      # do not delay the microphone loop
 
 
-def _execute_single(text, ask_yes_no, lang_hint=None, confidence=1.0, parsed=None):
+def _execute_single(text, ask_yes_no, lang_hint=None, confidence=None, parsed=None):
     """Execute a single atomic command through safety and executor with metadata persistence.
     `parsed` lets the caller reuse a parse it already did (the fuzzy pass makes a 2nd parse not free)."""
     parsed = dict(parsed) if parsed else parse(text, lang=lang_hint)
@@ -209,7 +215,7 @@ def _speakable(msg):
     return re.sub(r"\[(?:DRY-RUN|تجربة)\]\s*", "", str(msg or "")).strip()
 
 
-def handle(text, ask_yes_no, lang_hint=None, confidence=1.0):
+def handle(text, ask_yes_no, lang_hint=None, confidence=None):
     """text -> split_compound -> parse -> safety -> (confirm) -> execute -> feedback.
     Provides clear visibility on understanding, execution progress, and timing.
     """
@@ -218,7 +224,7 @@ def handle(text, ask_yes_no, lang_hint=None, confidence=1.0):
     commands = split_compound(text)
 
     print(f"\n[Sound OS] ──────────────────────────────────────────────")
-    print(f"[Sound OS] 🎤 Heard Input: {text!r} (lang={lang_hint or 'auto'}, conf={confidence:.2f})")
+    print(f"[Sound OS] 🎤 Heard Input: {text!r} (lang={lang_hint or 'auto'}, conf={'n/a' if confidence is None else format(confidence, '.2f')})")
     if len(commands) > 1:
         print(f"[Sound OS] 🔗 Multi-action: Split into {len(commands)} commands: {commands}")
 
@@ -334,13 +340,16 @@ if __name__ == "__main__":
     elif args.wav:
         on_wake()
         stt_res = transcribe(args.wav)
-        print(f"[STT Recognized]: text={stt_res['text']!r} lang={stt_res['lang']} (confidence={stt_res.get('confidence', 1.0):.2f})")
-        handle(stt_res["text"], ask_yes_no=lambda: input("yes/no> "), lang_hint=stt_res["lang"], confidence=stt_res.get("confidence", 1.0))
+        print(f"[STT Recognized]: text={stt_res['text']!r} lang={stt_res['lang']} (confidence={'n/a' if stt_res.get('confidence') is None else format(stt_res['confidence'], '.2f')})")
+        handle(stt_res["text"], ask_yes_no=lambda: input("yes/no> "), lang_hint=stt_res["lang"], confidence=stt_res.get("confidence"))
     else:
         print("[Sound OS] Ready and listening for wake word or direct command...")
         while True:
             wait_until_silent()        # finish speaking first, so the wake word listener doesn't hear Dave
-            wait_for_wake_word()
+            if wait_for_wake_word() is False:     # listener failed: do NOT behave as if Dave was called
+                print("[Sound OS] \u26A0 Wake-word listener failed (see the message above); retrying in 1 s.", flush=True)
+                time.sleep(1.0)
+                continue
             pending_cmd = get_pending_command()
             pending_audio = get_pending_audio()
             if pending_cmd:
@@ -369,7 +378,7 @@ if __name__ == "__main__":
                         raw_text,
                         ask_yes_no=listen_text,
                         lang_hint=stt_data.get("lang"),
-                        confidence=stt_data.get("confidence", 1.0),
+                        confidence=stt_data.get("confidence"),
                     )
                 else:
                     print("[Sound OS] 🔇 No speech detected.", flush=True)

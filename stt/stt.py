@@ -166,6 +166,25 @@ class SpeechToText:
         sep = "، " if re.search(r"[\u0621-\u064A]", text) else ", "
         return sep.join(kept)
 
+    # ---------- confidence ----------
+    last_confidence = None       # 0..1 for the LAST transcribe() call, or None when Whisper gave no numbers
+
+    @staticmethod
+    def _confidence(segments):
+        """A real (not invented) 0..1 score from Whisper's own numbers:
+        exp(duration-weighted mean avg_logprob) = the typical probability Whisper gave to the tokens it wrote,
+        times (1 - the worst no_speech_prob). None if the segments carry no log-probabilities."""
+        try:
+            pairs = [(float(s.avg_logprob), max(0.05, float(s.end) - float(s.start))) for s in segments]
+            if not pairs:
+                return None
+            total = sum(w for _, w in pairs)
+            mean_lp = sum(lp * w for lp, w in pairs) / total
+            no_speech = max(float(getattr(s, "no_speech_prob", 0.0) or 0.0) for s in segments)
+            return round(max(0.0, min(1.0, math.exp(mean_lp) * (1.0 - no_speech))), 3)
+        except (AttributeError, TypeError, ValueError):
+            return None
+
     # ---------- decoding ----------
     def _decode(self, audio, language, use_prompt, custom_prompt=None):
         if custom_prompt is not None:
@@ -193,16 +212,14 @@ class SpeechToText:
         # `segments` is a generator: the real decoding happens here.
         # Drop segments where Whisper itself predicts high no_speech_prob (>= 0.65):
         # initial_prompt can raise avg_logprob above faster-whisper's default cutoff on room noise.
-        kept_segs = [
-            s.text.strip()
-            for s in segments
-            if (getattr(s, "no_speech_prob", 0.0) or 0.0) < 0.65
-        ]
+        kept = [s for s in segments if (getattr(s, "no_speech_prob", 0.0) or 0.0) < 0.65]
+        kept_segs = [s.text.strip() for s in kept]
         text = " ".join(kept_segs).strip()
         if self._is_repetitive(text) or self.has_foreign_script(text) or self.is_hallucination(text):
             text = ""
         elif text:
             text = self.trim_to_speech(self.dedupe_repeats(text), self.voiced_seconds(audio))
+        self._decode_conf = self._confidence(kept) if text else 0.0
         return text, info
 
     def transcribe(self, audio, language=None, use_prompt=True, prompt=None):
@@ -213,7 +230,9 @@ class SpeechToText:
         self.last_candidates = []        # what the auto-detect step produced (used by run_live.py to show it)
 
         # 1) too short / too quiet -> do not even run the model
+        self.last_confidence = None
         if len(audio) < MIN_SECONDS * SAMPLE_RATE or self.rms(audio) < SILENCE_RMS:
+            self.last_confidence = 0.0
             return "", language or "en"
 
         # 1b) check environment language override if caller did not specify
@@ -225,6 +244,7 @@ class SpeechToText:
         # 2) language given by the caller or env
         if language in ALLOWED_LANGS:
             text, _ = self._decode(audio, language, use_prompt, custom_prompt=prompt)
+            self.last_confidence = self._decode_conf
             return text, language
 
         # 3) auto-detect, then restrict to ar/en
@@ -237,6 +257,7 @@ class SpeechToText:
         if text and re.search(r"[\u0621-\u064A\u0671-\u06D3]", text):
             lang = "ar"
         self.last_candidates = [{"lang": lang, "text": text, "score": probs.get(lang)}]
+        self.last_confidence = self._decode_conf
         return text, lang
 
     def transcribe_wake(self, audio):

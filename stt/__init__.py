@@ -99,6 +99,8 @@ def transcribe(wav_path: str, lang_hint: str | None = None) -> dict:
     try:
         model = get_model()
         text, lang = model.transcribe(wav_path, language=lang_hint)
+        primary_text = text
+        conf = getattr(model, "last_confidence", None)      # from THIS decode only (recovery below decodes again)
 
         # Cross-language & prompt-echo recovery: verify prompt-matched Arabic output against
         # prompt-free audio and try the alternative language when accented/English commands fail.
@@ -108,10 +110,17 @@ def transcribe(wav_path: str, lang_hint: str | None = None) -> dict:
             except Exception:
                 pass
 
+        # "confidence" is Whisper's own probability for this transcript (0..1), or None when it is unknown - for
+        # example when the text came from a recovery decode. None means UNKNOWN, never "perfect": consumers must
+        # not treat a missing score as 1.0 (see CONTRACT.md).
+        if not text:
+            conf = 0.0
+        elif text != primary_text:
+            conf = None
         return {
             "text": text,
             "lang": lang,
-            "confidence": 1.0 if text else 0.0,
+            "confidence": conf,
         }
     except Exception:
         return {
@@ -143,7 +152,7 @@ def transcribe_wake(audio_input) -> dict:
                 language=None,
                 prompt="Hey Dave, Hi Dave, Dave, ديف, هاي ديف.",
             )
-        return {"text": text, "lang": lang, "confidence": 1.0 if text else 0.0}
+        return {"text": text, "lang": lang, "confidence": None if text else 0.0}     # wake clips: no score computed
     except Exception:
         return transcribe(audio_input)
 

@@ -44,7 +44,12 @@ class SafetyLayer:
             config_path = os.path.join(os.path.dirname(__file__), "allowlist.json")
 
         self.config = self._load_config(config_path)
+        # STT confidence = Whisper's own probability for the transcript (0..1) or None when unknown.
+        # Measured on real clips of a CORRECT "افتح المتصفح": 0.78, 0.68, 0.52 - so a 0.65 gate on every command would
+        # reject right commands. The gate therefore applies to DANGEROUS intents only (the user repeats the sentence
+        # if it is refused); ordinary commands use `min_confidence_safe` (0 = off until it is calibrated on more clips).
         self.min_confidence: float = float(self.config.get("min_confidence", 0.65))
+        self.min_confidence_safe: float = float(self.config.get("min_confidence_safe", 0.0))
         self.confirmation_timeout: float = float(self.config.get("confirmation_timeout_sec", 5.0))
         self.cooldown_seconds: float = float(self.config.get("dangerous_cooldown_sec", 30.0))
 
@@ -79,6 +84,7 @@ class SafetyLayer:
                 pass
         return {
             "min_confidence": 0.65,
+            "min_confidence_safe": 0.0,
             "confirmation_timeout_sec": 5.0,
             "dangerous_cooldown_sec": 30.0,
             "safe_intents": [
@@ -224,7 +230,11 @@ class SafetyLayer:
             params = {}
         lang = str(parsed_command.get("lang", "en")).strip()
         raw_text = str(parsed_command.get("raw_text", "")).strip()
-        confidence = float(parsed_command.get("confidence", 1.0))
+        raw_conf = parsed_command.get("confidence")
+        try:
+            confidence = None if raw_conf is None else float(raw_conf)
+        except (TypeError, ValueError):
+            confidence = None                      # unreadable score = unknown, never "perfect"
 
         # الفلتر 1: حماية من تفعيل كلمة التنشيط بالخطأ (Accidental Wake Word Trigger)
         if "raw_text" in parsed_command and len(raw_text.strip()) < 2:
@@ -232,8 +242,9 @@ class SafetyLayer:
             return self._reject(parsed_command, msg, "block")
 
         # الفلتر 2: حماية من الأوامر المسموعة خطأ (Confidence قليل)
-        if confidence < self.min_confidence:
-            msg = f"Low confidence score ({confidence:.2f} < {self.min_confidence}). Possible misheard speech."
+        floor = self.min_confidence if intent in self.dangerous_intents else self.min_confidence_safe
+        if confidence is not None and confidence < floor:
+            msg = f"Low confidence score ({confidence:.2f} < {floor}). Possible misheard speech."
             return self._reject(parsed_command, msg, "block")
 
         # الفلتر 3: فحص الـ Intent (unknown أو أمر غير مسجل)

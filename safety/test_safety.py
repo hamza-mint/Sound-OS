@@ -29,8 +29,8 @@ def run_safety_demo():
             None,
         ),
         (
-            "3. أمر مسموع غلط في دوشة (Confidence قليل 0.45)",
-            {"intent": "mute", "params": {}, "lang": "ar", "raw_text": "اكتم الصوت", "confidence": 0.45},
+            "3. أمر خطير مسموع غلط في دوشة (Confidence قليل 0.45)",
+            {"intent": "shutdown", "params": {}, "lang": "ar", "raw_text": "اطفي الجهاز", "confidence": 0.45},
             None,
         ),
         (

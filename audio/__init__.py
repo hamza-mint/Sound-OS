@@ -16,16 +16,21 @@ Public API (CONTRACT.md Rule 1: neither function ever raises):
 import sys
 
 
-def wait_for_wake_word() -> None:
-    """Block until the wake word is heard. Never raises."""
+def wait_for_wake_word() -> bool:
+    """Block until the wake word is heard. Never raises.
+
+    True  = activation confirmed (wake word, direct command, or Enter).
+    False = the listener failed (the error is printed); the caller must NOT continue as if Dave was called."""
     try:
         from .wakeword import wait_for_wake_word as _impl
-        _impl()
+        result = _impl()
+        return result is not False          # old implementations returned None = success
     except Exception as exc:
         try:
             print(f"[audio] wait_for_wake_word error: {exc}", file=sys.stderr)
         except Exception:
             pass
+        return False
 
 
 def record_utterance(max_seconds: float = 6.0) -> str:

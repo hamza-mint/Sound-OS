@@ -75,11 +75,23 @@ def test_path_traversal_blocked():
     assert res["decision"] == "block"
 
 
-def test_low_confidence_blocked():
-    cmd = {"intent": "volume_up", "params": {}, "lang": "en", "raw_text": "volume up", "confidence": 0.40}
+def test_low_confidence_blocks_dangerous_intents():
+    cmd = {"intent": "shutdown", "params": {}, "lang": "en", "raw_text": "shut down", "confidence": 0.40}
     res = check(cmd)
     _assert_contract(res)
     assert res["decision"] == "block"
+
+
+def test_low_confidence_does_not_reject_ordinary_commands():
+    # Real clips of a correct "افتح المتصفح" scored 0.52-0.78, so the 0.65 gate is for dangerous intents only.
+    cmd = {"intent": "volume_up", "params": {}, "lang": "en", "raw_text": "volume up", "confidence": 0.40}
+    assert check(cmd)["decision"] == "allow"
+
+
+def test_unknown_confidence_is_not_treated_as_perfect_or_as_bad():
+    for conf in (None, "garbage"):
+        cmd = {"intent": "volume_up", "params": {}, "lang": "en", "raw_text": "volume up", "confidence": conf}
+        assert check(cmd)["decision"] == "allow"          # unknown: no gate, and it must not crash
 
 
 def test_interactive_confirmation_yes():
