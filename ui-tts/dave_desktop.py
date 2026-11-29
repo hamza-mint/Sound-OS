@@ -12,6 +12,8 @@ When your program ends, Dave closes by himself.
 
 Needs:   python -m pip install PySide6
 Debug:   set the environment variable DAVE_DEBUG=1 to see every message Dave receives.
+Languages: English and Arabic. Pass the language the speech recognizer heard to on_heard(text, lang)
+         and speak(text, lang); his bubbles, click lines and menu switch to it on the fly.
 Linux:   the desktop needs its "compositor" on for see-through windows (Xfce: Settings >
          Window Manager Tweaks > Compositor).
 
@@ -27,9 +29,12 @@ import sys
 import threading
 import time
 
-SPEAK_OWN_LINES = True        # Dave says his own greeting and click lines out loud
-CLICK_LINES = ("Hi!", "Need something?", "I'm listening!", "Beep. Boop!")
+from .dave_strings import detect_language, normalize_lang, t
 
+SPEAK_OWN_LINES = True        # Dave says his own greeting and click lines out loud
+WARM_DELAY = 5.0              # seconds to wait before preparing his other lines (keeps his entrance smooth)
+
+_language = "en"              # the language Dave is using right now
 _proc = None
 _gone = False                 # Dave has been closed: don't bring him back uninvited
 _lock = threading.Lock()
@@ -81,16 +86,17 @@ def _on_window_event(event):
     text = event.get("speak")
     if text and SPEAK_OWN_LINES:
         from . import dave_voice
-        dave_voice.speak(text, "en")
+        dave_voice.speak(text, event.get("lang") or _language)
 
 
 def _warm_voice():
     """Get his own lines ready while the window starts, so they play instantly."""
     try:
+        time.sleep(WARM_DELAY)                  # not while he is flying in: Piper uses a lot of CPU
         from . import dave_voice
-        from .dave_character import GREETING
-        for line in (GREETING,) + CLICK_LINES:
-            dave_voice.warm(line, "en")
+        for lang in dave_voice.VOICES:
+            for line in (t("greeting", lang),) + tuple(t("click", lang)):
+                dave_voice.warm(line, lang)
     except Exception:
         pass
 
@@ -139,9 +145,30 @@ def on_wake() -> None:
         pass
 
 
-def on_heard(text) -> None:
+def set_language(lang) -> None:
+    """Switch Dave's language ('en' or 'ar'; also 'ar-EG', 'arabic'...). His bubbles, click
+    lines and menu use it from now on. speak() and on_heard() with a language do this for you."""
+    global _language
+    try:
+        code = normalize_lang(lang)
+        if code:
+            _language = code
+            _send("lang", code)
+    except Exception:
+        pass
+
+
+def get_language() -> str:
+    """The language Dave is using right now."""
+    return _language
+
+
+def on_heard(text, lang=None) -> None:
+    """The command that was recognised. `lang` is the language the recognizer heard
+    ('en', 'ar'...); if you leave it out, Dave guesses from the letters."""
     try:
         text = str(text)
+        set_language(lang or detect_language(text))
         _send("heard", text if len(text) <= 80 else text[:77] + "...")
     except Exception:
         pass
@@ -193,7 +220,8 @@ def say(text, seconds=3.0) -> None:
 def _make_window_class():
     from PySide6 import QtCore, QtGui, QtWidgets
     from . import dave_stage
-    from .dave_character import GREETING, GREET_SECONDS
+    from .dave_character import GREET_SECONDS
+    from .dave_strings import is_rtl
     from .dave_character import ease_back as _ease_back, ease_out as _ease_out
 
     Qt = QtCore.Qt
@@ -202,6 +230,8 @@ def _make_window_class():
              | Qt.WindowType.Tool)
     TEXT_FLAGS = Qt.AlignmentFlag.AlignCenter.value | Qt.TextFlag.TextWordWrap.value
     FLY_IN, WAVE, FLY_OUT = 1.1, 1.5, 1.3     # seconds: fly in, wave hello, fly away
+    MAX_STEP = 0.04                            # his entrance/exit clock never jumps more than this per frame,
+                                               # so a hiccup (slow start-up, busy computer) cannot skip it
     MIN_STATE_SECONDS = 0.7                    # each mood stays at least this long, so none is missed
     CENTER = QtCore.QPointF(190, 175)          # Dave's middle inside the window (he shrinks toward it)
     SW, SH = dave_stage.SW, dave_stage.SH
@@ -223,6 +253,11 @@ def _make_window_class():
             self.move(self.start)
             self.phase, self.phase_t0 = "intro", time.perf_counter()        # intro -> live -> outro
             self.scale, self.landed, self.greeted, self.hello_sent = 0.4, False, False, False
+            self.lang = "en"                           # the language of his own words right now
+            self.painted, self.intro_started = False, False   # the flight starts after his first drawing
+            self.anim, self.anim_last = 0.0, None             # the entrance / exit clock
+            self.created = time.perf_counter()
+            self.last_tick = self.created
             self.bubble = None
             self.bubble_rect = None
             self.pending, self.next_ok = [], 0.0
@@ -270,13 +305,14 @@ def _make_window_class():
                 elif cmd == "heard" and now >= self.speech_until:
                     self.say(arg, 2.5)
                 elif cmd == "done" and now >= self.speech_until:
-                    self.say("Done!" if arg else "Oops, that didn't work.", 2.4)
+                    self.say(t("done" if arg else "oops", self.lang), 2.4)
 
         # ----- entrance and exit -----
         def begin_exit(self):
             if self.phase == "outro":
                 return
             self.phase, self.phase_t0 = "outro", time.perf_counter()
+            self.anim, self.anim_last = 0.0, None
             self.start = self.pos()                    # leave from wherever he is now
             self.pending = []
             self.hush()
@@ -285,17 +321,32 @@ def _make_window_class():
         def animate(self, now):
             """Moves the window and sets his size for the entrance / exit.
             Returns what his body should do, or None while he is just living on the desktop."""
-            a = now - self.phase_t0
+            if self.phase == "intro" and not self.intro_started:
+                # Don't start the flight until he has been drawn once (or 1.5 s have passed), so a slow
+                # start-up can't use up the flight before anyone sees it.
+                if not self.painted and now - self.created < 1.5:
+                    return {"pose_to": [0, 0, -0.3, 140, 190, 280, 190], "happy": False, "shadow": 0.0}
+                self.intro_started = True
+                self.phase_t0 = now
+                self.anim, self.anim_last = 0.0, None
+            step = 0.0 if self.anim_last is None else min(MAX_STEP, now - self.anim_last)
+            self.anim_last = now
+            self.anim += step
+            a = self.anim
             if self.phase == "intro":
                 if not self.hello_sent:                              # says hello while he flies in
                     self.hello_sent = True
-                    self.emit({"speak": GREETING})
+                    self.emit({"speak": t("greeting", self.lang), "lang": self.lang})
                 if a < FLY_IN:                                       # swoops in, growing as he gets close
-                    e = _ease_out(a / FLY_IN)
+                    p = min(1.0, a / FLY_IN)
+                    e = 1 - (1 - p) ** 2
                     s = math.sin(math.pi * e)
                     self.move(int(self.start.x() + (self.rest.x() - self.start.x()) * e - 110 * s),
                               int(self.start.y() + (self.rest.y() - self.start.y()) * e - 50 * s))
                     self.scale = 0.4 + 0.6 * e
+                    if DEBUG and int(a * 8) != int((a - step) * 8):
+                        print(f"[dave] flight {a:4.2f}s  window at ({self.pos().x()}, {self.pos().y()})  size {self.scale:.2f}",
+                              file=sys.stderr, flush=True)
                     w = math.sin(a * 22) * 6
                     return {"pose_to": [0, 0, -0.3 * (1 - e), 140, 190 + w, 280, 190 - w],
                             "happy": False, "shadow": 0.0}
@@ -307,7 +358,7 @@ def _make_window_class():
                 if st > 0.3 and not self.greeted:
                     self.greeted = True
                     if self.bubble is None:
-                        self.say(GREETING, GREET_SECONDS)
+                        self.say(t("greeting", self.lang), GREET_SECONDS)
                 if st > WAVE:
                     self.phase = "live"
                     return None
@@ -348,6 +399,8 @@ def _make_window_class():
                     pass
                 elif cmd == "hush":
                     self.hush()
+                elif cmd == "lang":
+                    self.lang = normalize_lang(msg.get("arg")) or self.lang
                 elif cmd == "say" and self.phase != "outro":     # in step with the voice: right away
                     self.handle(msg, now)
                 else:
@@ -361,6 +414,10 @@ def _make_window_class():
         def tick(self):
             try:
                 now = time.perf_counter()
+                if DEBUG and now - self.last_tick > 0.05 and self.phase != "live":
+                    print(f"[dave] slow frame during {self.phase}: {1000 * (now - self.last_tick):.0f} ms",
+                          file=sys.stderr, flush=True)
+                self.last_tick = now
                 self.take_messages(now)
                 if self.bubble and now - self.bubble["t0"] > self.bubble["dur"]:
                     self.bubble = None
@@ -401,6 +458,7 @@ def _make_window_class():
 
         # ----- painting (Qt draws Dave directly: smooth, see-through, fast) -----
         def paintEvent(self, event):
+            self.painted = True
             p = QtGui.QPainter(self)
             p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
             p.setRenderHint(QtGui.QPainter.RenderHint.TextAntialiasing)
@@ -430,6 +488,7 @@ def _make_window_class():
             if g <= 0.02:
                 return
             font = QtGui.QFont()
+            font.setFamilies(["Segoe UI", "Noto Sans Arabic", "Noto Sans", "DejaVu Sans", "Arial"])
             font.setPixelSize(14)
             font.setBold(True)
             p.setFont(font)
@@ -453,6 +512,8 @@ def _make_window_class():
             p.setPen(QtGui.QColor(40, 48, 70))
             opt = QtGui.QTextOption(Qt.AlignmentFlag.AlignCenter)
             opt.setWrapMode(QtGui.QTextOption.WrapMode.WordWrap)
+            if is_rtl(b["text"]):                                   # Arabic reads right to left
+                opt.setTextDirection(Qt.LayoutDirection.RightToLeft)
             p.drawText(QtCore.QRectF(x + 8, y + 4, w - 16, h - 8), b["text"], opt)
             p.restore()
 
@@ -472,19 +533,21 @@ def _make_window_class():
                 moved = (event.globalPosition().toPoint() - self.press).manhattanLength()
                 if moved < 5 and self.bubble is None:               # a click (not a drag), and he is not busy
                     import random
-                    line = random.choice(CLICK_LINES)
+                    line = random.choice(t("click", self.lang))
                     self.say(line, 1.8)
-                    self.emit({"speak": line})
+                    self.emit({"speak": line, "lang": self.lang})
             self.press = self.drag = None
 
         def contextMenuEvent(self, event):
             menu = QtWidgets.QMenu(self)
-            hi = menu.addAction("Say hi")
-            bye = menu.addAction("Send Dave home")
+            if self.lang == "ar":
+                menu.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+            hi = menu.addAction(t("menu_hi", self.lang))
+            bye = menu.addAction(t("menu_home", self.lang))
             chosen = menu.exec(event.globalPos())
             if chosen == hi:
-                self.say(GREETING, GREET_SECONDS)
-                self.emit({"speak": GREETING})
+                self.say(t("greeting", self.lang), GREET_SECONDS)
+                self.emit({"speak": t("greeting", self.lang), "lang": self.lang})
             elif chosen == bye:
                 self.begin_exit()
 

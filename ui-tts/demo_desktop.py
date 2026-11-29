@@ -1,7 +1,7 @@
 """Dave on the desktop, talking. From the project root:  python -m ui_tts.demo_desktop
 
-Dave flies in saying hello, listens, "hears" a command, and answers out loud: his mouth moves
-with the voice and his speech bubble shows the words. Drag him, click him, or right-click
+Dave flies in saying hello, listens, "hears" a command, and answers out loud in English, then in
+Arabic, then English again: his mouth moves with the voice and his speech bubble shows the words. Drag him, click him, or right-click
 him for a menu. (If the voice file is missing he still shows the words in his bubble.)
 """
 
@@ -47,10 +47,27 @@ def main():
     wait_until_quiet()
     time.sleep(1)
 
-    print("Arabic: there is no Arabic voice yet, so he only shows the words...")
-    speak("مرحبا، أنا ديف. كيف أساعدك؟", "ar")
+    print("Arabic: the recognizer 'hears' Arabic, so Dave switches language and answers in Arabic...")
+    dave.on_wake()
+    time.sleep(2)
+    dave.on_heard("افتح المتصفح", "ar")           # the language the recognizer detected
+    time.sleep(2)
+    dave.on_done(True)
+    speak("تم فتح المتصفح.", "ar")
     wait_until_quiet()
+    time.sleep(1)
 
+    print("...and back to English, on the fly:")
+    dave.on_wake()
+    time.sleep(2)
+    dave.on_heard("open the calculator", "en")
+    time.sleep(2)
+    dave.on_done(True)
+    speak("Done! The calculator is open.", "en")
+    wait_until_quiet()
+    time.sleep(1)
+
+    print("Click him now (he answers in English), then right-click him for the menu.")
     input("Dave stays on your desktop. Try dragging him! Press Enter and watch him fly away...")
     dave.stop()
 
