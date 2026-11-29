@@ -124,6 +124,8 @@ def speak(text: str, lang: str = "en") -> None:
                 # Fallback to simple acknowledgment if any Arabic characters remain
                 if "Opened" in english_equiv or "Closed" in english_equiv or "increased" in english_equiv or "decreased" in english_equiv or "muted" in english_equiv:
                     english_equiv = "Command executed."
+                elif re.search(r"فشل|تعذر|تعذّر|لم |لن |مش |خطأ|خطا|غير |انتهت|محظور|رفض|لا يمكن|لا يوجد|مفهمتش", target_text):
+                    english_equiv = "Sorry, that did not work."       # never announce a failure as "Done."
                 else:
                     english_equiv = "Done."
             target_text = english_equiv

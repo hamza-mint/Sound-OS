@@ -7,4 +7,5 @@ numpy>=1.24.0
 scipy>=1.10.0
 pillow>=10.0.0
 piper-tts
+# Optional (not required): openwakeword  # wake-word model; without it the phrase/Enter fallback is used
 PySide6-Essentials>=6.5

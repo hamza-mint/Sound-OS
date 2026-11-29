@@ -65,7 +65,10 @@ python -m piper.download_voices en_US-lessac-medium
 Dave looks for `en_US-lessac-medium.onnx` (and its `.onnx.json`) in: `$SOUNDOS_VOICE_DIR`, `<repo>/piper-voices`, `<repo>/models/piper`, the folder next to the repo called `piper-voices`, `~/piper-voices`, and the current folder.
 
 > [!NOTE]
-> **Arabic:** there is no Arabic voice yet. `speak(text, "ar")` shows the words in Dave's bubble, silently.
+> **Arabic:** there is no Arabic voice yet (Piper has only the English voice above). What really happens: `speak(text, "ar")`
+> shows the Arabic words in Dave's bubble, and the voice says an **English translation** of known phrases ("Opened
+> browser", "Volume increased"...). An Arabic reply that is not in the translation table is spoken as "Done." (or
+> "Sorry, that did not work." when it clearly reports a failure), so for those the bubble is the only exact text.
 
 ---
 

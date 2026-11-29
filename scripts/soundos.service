@@ -15,7 +15,7 @@ PartOf=graphical-session.target
 
 [Service]
 Type=simple
-# DISPLAY is required for X11 apps (xdg-open, etc.)
+# DISPLAY=:0 is the X11 default. Under Wayland import the session variables first (see README, Method 3).
 Environment=PYTHONUNBUFFERED=1
 Environment=DISPLAY=:0
 

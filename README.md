@@ -58,7 +58,7 @@
 
 ### 1. Clone Repository & Setup Virtual Environment
 ```bash
-git clone https://github.com/sound-os/Sound-OS.git
+git clone https://github.com/hamza-mint/Sound-OS.git
 cd Sound-OS
 
 # Create and activate virtual environment (Python 3.10+)
@@ -68,6 +68,7 @@ source .venv/bin/activate
 # Install Python dependencies
 pip install -r requirements.txt
 ```
+> Optional: `pip install openwakeword` enables the wake-word *model*. It is **not** in `requirements.txt`; without it Sound OS listens for the phrase "Hey Dave" through STT (or Enter).
 
 ### 2. Install System Dependencies
 * **On Fedora / RHEL:**
@@ -123,6 +124,23 @@ python main.py --text "اقفل تطبيق المتصفح"
 python main.py --wav stt/ar_open.wav
 ```
 
+### 4. Local LLM fallback ("Plan B") - on by default in `main.py`
+The rules understand almost everything instantly. A **local** LLM (via [Ollama](https://ollama.com), offline) is only a safety net:
+* it double-checks a rule hit that needed a shaky typo repair (similarity below `SOUNDOS_LLM_THRESHOLD`), and
+* it tries sentences the rules did not understand **if they contain a command-like word** (so chatter never wakes it).
+
+It can never produce `shutdown` or `delete_file`, and every answer passes the same allowlist and Safety checks as a rule hit.
+
+```bash
+curl -fsSL https://ollama.com/install.sh | sh     # one time
+ollama pull qwen3.5:4b                            # one time (about 3 GB; the project never downloads it by itself)
+python main.py                                    # starts `ollama serve` itself if needed
+```
+* Status is shown in the terminal and on Dave's screen: `starting` / `ready` / `thinking` / `down` / `off`.
+* An LLM answer takes about **7-15 s** on a CPU-only laptop (measured on a Ryzen 7 with `qwen3.5:4b`); rules answer instantly.
+* Turn it off with `SOUNDOS_LLM=0`. If Ollama or the model is missing the project keeps working with rules only.
+* Try it without a microphone: `python scripts/try_llm.py "ضاعف مستوى الصوت"`. Measure it: `python scripts/eval_llm.py`.
+
 ---
 
 ## 🕶️ Running in Background & Hidden Modes
@@ -145,6 +163,9 @@ SOUNDOS_NO_UI=1 python main.py
 ```
 
 ### Method 3: Permanent Background Service (Systemd User Service) ⭐
+> **Session type:** the unit file sets `DISPLAY=:0`, so it is written for an **X11** session. Under Wayland a user service does not
+> see your session's `WAYLAND_DISPLAY`/`DISPLAY` by itself: run `systemctl --user import-environment DISPLAY WAYLAND_DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP`
+> from your desktop session (or autostart) before `install`, and expect window/GUI features to work only as far as your compositor allows.
 **Recommended for daily usage:** Sound OS starts automatically upon user login, restarts on crashes, and runs silently as a background Linux service.
 
 Use the provided management script [`scripts/manage_service.sh`](file:///Workspace/GitHub/Sound-OS/scripts/manage_service.sh):
@@ -246,7 +267,18 @@ Chain actions together naturally using conjunctions (**"و"** in Arabic, **"and"
 | `SOUNDOS_MIC_DEVICE` | Empty (auto-detect) | Manually force specific audio device index/name. |
 | `SOUNDOS_MIC_BACKEND` | `auto` (`sounddevice` / `arecord`) | Audio capture backend selection. |
 | `SOUNDOS_DRY_RUN` | `0` (`1` to enable) | Simulate execution safely without modifying system state. |
-| `SOUNDOS_WAKE_THRESHOLD` | `0.5` | Sensitivity threshold for wake word recognition. |
+| `SOUNDOS_WAKE_THRESHOLD` | `0.5` | Sensitivity threshold for wake word recognition (OpenWakeWord only). |
+| `SOUNDOS_LLM` | `1` in `main.py` (`0` to disable) | Local LLM fallback (see "Local LLM fallback" above). |
+| `SOUNDOS_MODEL` / `OLLAMA_MODEL` | `qwen3.5:4b` | Ollama model used by the fallback. |
+| `OLLAMA_URL` | `http://localhost:11434` | Where Ollama runs (a remote host is never auto-started). |
+| `SOUNDOS_LLM_TIMEOUT` | `20` (seconds) | Per-call limit after the model is loaded (the first call waits up to 90 s). |
+| `SOUNDOS_LLM_THRESHOLD` | `0.85` | Typo-repair similarity below which the LLM double-checks a rule hit. |
+| `SOUNDOS_PROMPT` | empty (`rules` = experimental) | Prompt for the LLM; `rules` builds it from `rules.py` (measured: not better, about 2x slower). |
+| `SOUNDOS_STT_MODEL` | `tiny` | Whisper model size (`base` is more accurate and slower). |
+| `SOUNDOS_FILES_DIR` | `~` | Where "create file" puts files. `delete_file` only deletes files Sound OS created or files inside `~/SoundOS_Files`. |
+| `SOUNDOS_SAVE_AUDIO` | empty | Folder where every recorded clip is saved (for debugging and for building test sets). |
+
+Any of these can also be written in a `.env` file next to `main.py` (copy `.env.example`); variables already exported in the shell win over `.env`.
 
 ---
 
