@@ -102,7 +102,7 @@ def notify(title: str, body: str) -> None:
         pass
 
 
-def speak(text: str, lang: str = "en") -> None:
+def speak(text: str, lang: str = None) -> None:
     """Dave says `text` out loud, and in his speech bubble. Returns at once; the speech
     plays in the background with near-zero latency. Never raises.
     """
@@ -115,13 +115,14 @@ def speak(text: str, lang: str = "en") -> None:
     try:
         from . import dave_voice
         target_text = str(text).strip()
-        voice_lang = (lang or "en").lower()
+        voice_lang = (lang or "auto").lower()
 
-        # If Arabic response phrase, translate so Piper can speak it out loud
-        if voice_lang == "ar" or re.search(r"[\u0600-\u06FF]", target_text):
+        # Speak Arabic directly when SILMA or Piper Arabic voice is available;
+        # otherwise translate to English so Piper can still speak it out loud.
+        is_arabic = voice_lang.startswith("ar") or bool(re.search(r"[\u0600-\u06FF]", target_text))
+        if is_arabic and not dave_voice.has_arabic_voice():
             english_equiv = _to_english(target_text)
             if re.search(r"[\u0600-\u06FF]", english_equiv):
-                # Fallback to simple acknowledgment if any Arabic characters remain
                 if "Opened" in english_equiv or "Closed" in english_equiv or "increased" in english_equiv or "decreased" in english_equiv or "muted" in english_equiv:
                     english_equiv = "Command executed."
                 elif re.search(r"فشل|تعذر|تعذّر|لم |لن |مش |خطأ|خطا|غير |انتهت|محظور|رفض|لا يمكن|لا يوجد|مفهمتش", target_text):
@@ -134,6 +135,15 @@ def speak(text: str, lang: str = "en") -> None:
         if dave_voice.speak(target_text, voice_lang):
             _RECENT.append((_norm_words(target_text), time.monotonic()))     # what is REALLY played
             return
+    except Exception:
+        pass
+
+
+def set_language(lang: str) -> None:
+    """Switch Dave's UI language on the fly ('en' or 'ar'). Never raises."""
+    try:
+        from . import dave_desktop
+        dave_desktop.set_language(lang)
     except Exception:
         pass
 

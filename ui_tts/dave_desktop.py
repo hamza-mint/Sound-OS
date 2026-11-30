@@ -27,9 +27,14 @@ import sys
 import threading
 import time
 
-SPEAK_OWN_LINES = True        # Dave says his own greeting and click lines out loud
-CLICK_LINES = ("Hi!", "Need something?", "I'm listening!", "Beep. Boop!")
+from .dave_strings import detect_language, is_rtl, normalize_lang, t
 
+SPEAK_OWN_LINES = True        # Dave says his own greeting and click lines out loud
+CLICK_LINES = t("click", "en")
+SMALL_TALK_PATIENCE = 4.0     # greeting / click lines skipped if they cannot play within this many seconds
+WARM_DELAY = 5.0              # wait before warming secondary lines so entrance animation stays smooth
+
+_language = "en"
 _proc = None
 _gone = False                 # Dave has been closed: don't bring him back uninvited
 _lock = threading.Lock()
@@ -93,17 +98,22 @@ def _on_window_event(event):
     text = event.get("speak")
     if text and SPEAK_OWN_LINES:
         from . import dave_voice
-        dave_voice.speak(text, "en")
+        dave_voice.speak(text, event.get("lang") or _language, patience=SMALL_TALK_PATIENCE)
 
 
 def _warm_voice():
     """Get his own lines and common responses ready while the window starts, so they play instantly."""
     try:
+        time.sleep(WARM_DELAY)
         from . import dave_voice
         from .dave_character import GREETING
         phrases = (GREETING,) + CLICK_LINES + getattr(dave_voice, "COMMON_PHRASES", ())
         for line in phrases:
-            dave_voice.warm(line, "en")
+            dave_voice._warm_one(line, "en")
+        if dave_voice.has_arabic_voice():
+            dave_voice.preload_arabic()
+            for line in (t("greeting", "ar"),) + tuple(t("click", "ar")):
+                dave_voice.warm(line, "ar")
     except Exception:
         pass
 
@@ -152,9 +162,29 @@ def on_wake() -> None:
         pass
 
 
-def on_heard(text) -> None:
+def set_language(lang) -> None:
+    """Switch Dave's language ('en' or 'ar'; also 'ar-EG', 'arabic'...). Never raises."""
+    global _language
+    try:
+        code = normalize_lang(lang)
+        if code:
+            _language = code
+            _send("lang", code)
+    except Exception:
+        pass
+
+
+def get_language() -> str:
+    """The language Dave is using right now."""
+    return _language
+
+
+def on_heard(text, lang=None) -> None:
     try:
         text = str(text)
+        code = normalize_lang(lang) or detect_language(text, default=_language)
+        if code and code != _language:
+            set_language(code)
         _send("heard", text if len(text) <= 80 else text[:77] + "...")
     except Exception:
         pass
@@ -242,6 +272,7 @@ def _make_window_class():
             self.scale, self.landed, self.greeted, self.hello_sent = 0.4, False, False, False
             self.bubble = None
             self.bubble_rect = None
+            self.lang = _language
             self.llm_state = "off"
             self.pending, self.next_ok = [], 0.0
             self.speech_until = 0.0                    # while he is speaking, mood bubbles stay out of the way
@@ -336,7 +367,7 @@ def _make_window_class():
                 if st > 0.3 and not self.greeted:
                     self.greeted = True
                     if self.bubble is None:
-                        self.say(GREETING, GREET_SECONDS)
+                        self.say(t("greeting", self.lang), GREET_SECONDS)
                 if st > WAVE:
                     self.phase = "live"
                     return None
@@ -377,7 +408,9 @@ def _make_window_class():
                     pass
                 elif cmd == "hush":
                     self.hush()
-                elif cmd == "llm":                             # status pill: right away, never queued
+                elif cmd == "lang":
+                    self.lang = normalize_lang(msg.get("arg")) or self.lang
+                elif cmd == "llm":                             # status symbol: right away, never queued
                     self.llm_state = str(msg.get("arg") or "off")
                 elif cmd == "say" and self.phase != "outro":     # in step with the voice: right away
                     self.handle(msg, now)
@@ -423,7 +456,7 @@ def _make_window_class():
                 p.translate(-CENTER)
                 self.sprite.draw(p, self.now, speaking=self.bubble is not None, scene=self.scene)
                 self.paint_bubble(p)
-                self.paint_llm_pill(p)
+                self.paint_llm_indicator(p)
             except Exception:
                 if not self.failed:
                     self.failed = True
@@ -437,28 +470,42 @@ def _make_window_class():
                     p.end()
                 del p
 
-        LLM_PILL = {                       # state -> (label, colour)
-            "ready": ("LLM ready", "#2e7d32"),
-            "thinking": ("LLM thinking...", "#f9a825"),
-            "starting": ("LLM starting...", "#1565c0"),
-            "down": ("LLM not available", "#c62828"),
-            "off": ("LLM OFF", "#616161"),
-        }
-
-        def paint_llm_pill(self, p):
-            """Small status badge in the top-left corner: is the local LLM on, thinking, or off?"""
-            label, colour = self.LLM_PILL.get(getattr(self, "llm_state", "off"), self.LLM_PILL["off"])
-            font = QtGui.QFont()
-            font.setPointSize(9)
-            font.setBold(True)
-            p.setFont(font)
-            fm = QtGui.QFontMetrics(font)
-            w, h = fm.horizontalAdvance(label) + 16, fm.height() + 6
-            p.setPen(QtCore.Qt.PenStyle.NoPen)
-            p.setBrush(QtGui.QColor(colour))
-            p.drawRoundedRect(QtCore.QRectF(6, 6, w, h), h / 2, h / 2)
-            p.setPen(QtGui.QColor("white"))
-            p.drawText(QtCore.QRectF(6, 6, w, h), QtCore.Qt.AlignmentFlag.AlignCenter, label)
+        def paint_llm_indicator(self, p):
+            """Compact symbol in the top-left corner: lights up with an AI spark when the LLM is actively running."""
+            state = getattr(self, "llm_state", "off")
+            if state == "thinking":
+                # Bright pulsing AI spark badge to show the local LLM is currently working
+                pulse = 0.5 + 0.5 * math.sin(self.now * 7.0)
+                cx, cy, r = 20.0, 20.0, 11.0
+                p.save()
+                p.setPen(QtCore.Qt.PenStyle.NoPen)
+                glow = QtGui.QColor(245, 158, 11, int(70 + 70 * pulse))
+                p.setBrush(glow)
+                p.drawEllipse(QtCore.QPointF(cx, cy), r + 3.5 * pulse, r + 3.5 * pulse)
+                p.setBrush(QtGui.QColor("#f59e0b"))
+                p.drawEllipse(QtCore.QPointF(cx, cy), r, r)
+                # 4-point AI spark star inside the circle
+                p.setBrush(QtGui.QColor("white"))
+                spark = QtGui.QPolygonF([
+                    QtCore.QPointF(cx, cy - 6.5),
+                    QtCore.QPointF(cx + 2.0, cy - 2.0),
+                    QtCore.QPointF(cx + 6.5, cy),
+                    QtCore.QPointF(cx + 2.0, cy + 2.0),
+                    QtCore.QPointF(cx, cy + 6.5),
+                    QtCore.QPointF(cx - 2.0, cy + 2.0),
+                    QtCore.QPointF(cx - 6.5, cy),
+                    QtCore.QPointF(cx - 2.0, cy - 2.0),
+                ])
+                p.drawPolygon(spark)
+                p.restore()
+            elif state in ("starting", "down"):
+                # Tiny unobtrusive status dot (no 'LLM ready' text clutter)
+                colour = "#1565c0" if state == "starting" else "#c62828"
+                p.save()
+                p.setPen(QtCore.Qt.PenStyle.NoPen)
+                p.setBrush(QtGui.QColor(colour))
+                p.drawEllipse(QtCore.QPointF(14.0, 14.0), 4.5, 4.5)
+                p.restore()
 
         def paint_bubble(self, p):
             b = self.bubble
@@ -470,6 +517,7 @@ def _make_window_class():
             if g <= 0.02:
                 return
             font = QtGui.QFont()
+            font.setFamilies(["Segoe UI", "Noto Sans Arabic", "Noto Sans", "DejaVu Sans", "Arial"])
             font.setPixelSize(14)
             font.setBold(True)
             p.setFont(font)
@@ -493,6 +541,8 @@ def _make_window_class():
             p.setPen(QtGui.QColor(40, 48, 70))
             opt = QtGui.QTextOption(Qt.AlignmentFlag.AlignCenter)
             opt.setWrapMode(QtGui.QTextOption.WrapMode.WordWrap)
+            if is_rtl(b["text"]):                                   # Arabic reads right to left
+                opt.setTextDirection(Qt.LayoutDirection.RightToLeft)
             p.drawText(QtCore.QRectF(x + 8, y + 4, w - 16, h - 8), b["text"], opt)
             p.restore()
 
@@ -530,9 +580,9 @@ def _make_window_class():
                     pass
                 if not getattr(self, "is_dragging", False) and self.press is not None and self.bubble is None:
                     import random
-                    line = random.choice(CLICK_LINES)
+                    line = random.choice(t("click", self.lang))
                     self.say(line, 1.8)
-                    self.emit({"speak": line})
+                    self.emit({"speak": line, "lang": self.lang})
                 self.press = self.drag = None
                 self.is_dragging = False
 
@@ -558,8 +608,9 @@ def _make_window_class():
             quit_act = menu.addAction("Quit Sound OS")
             chosen = menu.exec(event.globalPos())
             if chosen == hi:
-                self.say(GREETING, GREET_SECONDS)
-                self.emit({"speak": GREETING})
+                greet = t("greeting", self.lang)
+                self.say(greet, GREET_SECONDS)
+                self.emit({"speak": greet, "lang": self.lang})
             elif chosen == hide_act:
                 self.hide()
             elif chosen == quit_act:

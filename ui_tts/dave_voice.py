@@ -9,6 +9,10 @@ How it works
        (0.0 - 1.0), so his mouth moves in time with the words, and what he says also
        appears in his speech bubble.
 
+English is spoken by Piper as described above. ARABIC is spoken by SILMA (see the SILMA block
+below): the approved voice, made by a background worker that keeps the model loaded. SILMA's
+sound already includes its own effects, so Dave's effects below are not applied to it.
+
 Needs:  pip install piper-tts numpy     and the Piper voice files (see find_voice below).
 Playback: Windows uses winsound (built in); Linux uses paplay or aplay.
 
@@ -16,6 +20,7 @@ Public functions never raise (CONTRACT Rule 7). If something is missing (Piper, 
 the voice file, a sound player) Dave stays silent and one hint is printed, once.
 """
 
+import atexit
 import hashlib
 import os
 import queue
@@ -28,13 +33,21 @@ import threading
 import time
 import wave
 
+from .dave_strings import normalize_lang, resolve_lang
+
 try:
     import numpy as np
 except Exception:                                  # speaking is switched off without numpy
     np = None
 
 # ---------- Dave's voice (the settings you chose) ----------
-VOICES = {"en": "en_US-lessac-medium"}             # language -> Piper voice (no Arabic voice yet)
+VOICES = {                                         # language -> Piper voice
+    "en": "en_US-lessac-medium",
+    "ar": "ar_JO-kareem-medium",                   # Jordanian Arabic; python -m piper.download_voices ar_JO-kareem-medium
+}
+LANG_SETTINGS = {                                  # per-language changes to SETTINGS below, e.g.
+    # "ar": dict(pitch=2.0),
+}
 SETTINGS = dict(
     pitch=3.0,         # semitones up (also a little faster)
     crush=2,           # keep every Nth sample: the "handheld console" edge
@@ -42,11 +55,19 @@ SETTINGS = dict(
     smooth=2,          # softens the hiss
     wobble=0.15,       # volume flutter (0 = off)
     wobble_hz=9.0,
-    pause=0.15,        # seconds of silence after each sentence (snappy)
-    lead=0.02,         # minimal silence at start (fast response)
+    pause=0.3,         # seconds of silence after each sentence
+    lead=0.6,          # seconds of silence before the voice starts
+    tail=0.35,         # seconds of silence after the last word: the sound card can clip the very end
 )
 HOP = 0.02             # the mouth level is measured every 20 ms
 BUBBLE = True          # also show what he says in his speech bubble
+
+# ---------- Arabic: SILMA (the approved voice) ----------
+SILMA = True                       # Arabic is spoken by SILMA. False = back to the Piper Arabic voice in VOICES.
+SILMA_DIR = None                   # the SILMA folder; None = $SILMA_DIR, else D:\work-work\silma-tts (see silma_client.py)
+SILMA_CACHE_TAG = "silma-approved-2026-11-27"   # change it to throw away Arabic speech cached from earlier runs
+SILMA_MATCH_LOUDNESS = True        # make Arabic as loud as English (Dave's English peaks at 30000 of 32767)
+ARABIC_FALLBACK_TO_PIPER = True    # SILMA missing or failing -> use the Piper Arabic voice instead of staying silent
 
 _q = queue.Queue()
 _lock = threading.Lock()
@@ -57,48 +78,6 @@ _listeners = []        # extra functions that want the mouth level, e.g. a demo
 _warned = set()
 _warm_lock = threading.Lock()   # warm-up phrases are made one at a time
 _last_level = [-1.0, 0.0]     # last mouth level sent, and when
-
-_loaded_voices = {}
-_voice_lock = threading.Lock()
-
-COMMON_PHRASES = (
-    "Done!",
-    "Opened chrome",
-    "Opened firefox",
-    "Opened terminal",
-    "Opened files",
-    "Closed current window",
-    "Closed application.",
-    "Volume increased.",
-    "Volume decreased.",
-    "Sound muted.",
-    "Brightness increased.",
-    "Brightness decreased.",
-    "File created.",
-    "File deleted.",
-    "Searching for",
-    "Playing media",
-    "Cancelled.",
-    "Shut down computer? Say yes or no.",
-    "Command blocked for safety.",
-    "Sorry, I did not understand that.",
-    "Oops, that didn't work.",
-)
-
-
-def get_piper_voice(model_path):
-    """Load and cache PiperVoice in-memory for ultra-fast, zero-overhead synthesis."""
-    if not model_path:
-        return None
-    with _voice_lock:
-        if model_path not in _loaded_voices:
-            try:
-                from piper import PiperVoice
-                _loaded_voices[model_path] = PiperVoice.load(model_path)
-            except Exception as e:
-                _warn("piper_load", f"Could not load Piper in-memory ({e}); using CLI fallback.")
-                return None
-        return _loaded_voices.get(model_path)
 
 
 def _warn(key, message):
@@ -138,22 +117,80 @@ def find_voice(name):
     return None
 
 
+COMMON_PHRASES = (
+    "Done!",
+    "Opened chrome",
+    "Opened firefox",
+    "Opened terminal",
+    "Opened files",
+    "Closed current window",
+    "Closed application.",
+    "Volume increased.",
+    "Volume decreased.",
+    "Sound muted.",
+    "Brightness increased.",
+    "Brightness decreased.",
+    "File created.",
+    "File deleted.",
+    "Searching for",
+    "Playing media",
+    "Cancelled.",
+    "Shut down computer? Say yes or no.",
+    "Command blocked for safety.",
+    "Sorry, I did not understand that.",
+    "Oops, that didn't work.",
+)
+
+_loaded_voices = {}
+_voice_lock = threading.Lock()
+
+
+def get_piper_voice(model_path):
+    """Load and cache PiperVoice in-memory for ultra-fast, zero-overhead synthesis."""
+    if not model_path:
+        return None
+    with _voice_lock:
+        if model_path not in _loaded_voices:
+            try:
+                from piper import PiperVoice
+                _loaded_voices[model_path] = PiperVoice.load(model_path)
+            except Exception as e:
+                _warn("piper_load", f"Could not load Piper in-memory ({e}); using CLI fallback.")
+                return None
+        return _loaded_voices.get(model_path)
+
+
+def has_arabic_voice() -> bool:
+    """True when either SILMA or the Piper Arabic voice is available on this machine."""
+    try:
+        if SILMA and _silma_client() is not None:
+            return True
+    except Exception:
+        pass
+    ar_voice = VOICES.get("ar")
+    return bool(ar_voice and find_voice(ar_voice) is not None)
+
+
 # =====================================================================
 #  Making the speech
 # =====================================================================
 def _synth_sentence(sentence, model, out_path):
-    """Ask Piper to speak one sentence into a WAV file via fast in-memory engine (or fallback)."""
-    pv = get_piper_voice(model)
-    if pv is not None:
+    """Ask Piper to speak one sentence into a WAV file (in-memory first, CLI fallback)."""
+    voice = get_piper_voice(model)
+    if voice is not None:
         try:
-            with wave.open(out_path, "wb") as wf:
-                pv.synthesize_wav(sentence, wf)
+            with wave.open(out_path, "wb") as wav_file:
+                voice.synthesize(sentence, wav_file)
             return
         except Exception:
             pass
-    flags = 0x08000000 if sys.platform == "win32" else 0          # no console flash on Windows
+    # Piper is hungry for CPU: run it at low priority so Dave's animation and your program stay smooth.
+    if sys.platform == "win32":
+        extra = dict(creationflags=0x08000000 | 0x00004000)         # no console flash + below-normal priority
+    else:
+        extra = dict(preexec_fn=lambda: os.nice(10))
     subprocess.run([sys.executable, "-m", "piper", "-m", model, "-f", out_path, "--", sentence],
-                   check=True, capture_output=True, timeout=90, creationflags=flags)
+                   check=True, capture_output=True, timeout=90, **extra)
 
 
 def _read_wav(path):
@@ -171,6 +208,10 @@ def _write_wav(path, samples, rate):
         w.setsampwidth(2)
         w.setframerate(rate)
         w.writeframes(samples.tobytes())
+
+
+def _settings(lang):
+    return dict(SETTINGS, **LANG_SETTINGS.get(lang, {}))
 
 
 def _dave_sound(x, rate, s):
@@ -194,12 +235,12 @@ def _dave_sound(x, rate, s):
 
 def split_sentences(text):
     """'Hi. I am Dave! Ok?' -> ['Hi.', 'I am Dave!', 'Ok?']  (Piper only pauses at . ! ?)"""
-    parts = [p.strip() for p in re.split(r"(?<=[.!?])\s+", text.strip())]
+    parts = [p.strip() for p in re.split(r"(?<=[.!?\u061F])\s+", text.strip())]   # \u061F = Arabic ?
     return [p for p in parts if p]
 
 
-def _cache_path(text, voice_name):
-    key = hashlib.sha1(f"{voice_name}|{sorted(SETTINGS.items())}|{text}".encode("utf-8")).hexdigest()
+def _cache_path(text, voice_name, settings):
+    key = hashlib.sha1(f"{voice_name}|{sorted(settings.items())}|{text}".encode("utf-8")).hexdigest()
     folder = os.path.join(tempfile.gettempdir(), "soundos_dave_voice")
     os.makedirs(folder, exist_ok=True)
     return os.path.join(folder, key + ".wav")
@@ -214,28 +255,101 @@ def _key_lock(path):
         return _key_locks.setdefault(path, threading.Lock())
 
 
-def render(text, lang="en"):
+_silma_voice = None
+_silma_lock = threading.Lock()
+
+
+def _silma_client():
+    """The one SILMA worker (started on first use), or None when SILMA is not installed here."""
+    global _silma_voice
+    with _silma_lock:
+        if _silma_voice is None:
+            try:
+                from .silma_client import SilmaVoice
+                voice = SilmaVoice(SILMA_DIR, request_timeout=600, startup_timeout=600)
+            except Exception as e:
+                _warn("silma-import", f"SILMA client could not be loaded ({type(e).__name__}: {e}).")
+                return None
+            if not voice.available():
+                _warn("silma-missing", f"SILMA is not installed here (looked for {voice.python} and silma_worker.py "
+                                       "next to speak.py). Set SILMA_DIR or install it.")
+                return None                    # not remembered: installing it later is noticed without a restart
+            voice.start()                      # loads the model in the background, once
+            atexit.register(voice.stop)
+            _silma_voice = voice
+        return _silma_voice
+
+
+def _render_silma(text, lang, gen):
+    """Dave's Arabic through SILMA: (path, samples, rate) or None.
+
+    SILMA gets the WHOLE text (it splits long text itself) and returns the approved voice with the
+    approved effects and padding already in it, so _dave_sound() is NOT applied here. Only two things
+    are done to match Dave's other voice: the same loudness, and the same silence before the first word
+    (his speakers need it to wake up before the voice starts).
+    """
+    settings = dict(tag=SILMA_CACHE_TAG, lead=_settings(lang)["lead"], loud=SILMA_MATCH_LOUDNESS)
+    path = _cache_path(text, "silma", settings)
+    with _key_lock(path):
+        if os.path.isfile(path):
+            x, rate = _read_wav(path)
+            return path, x.astype(np.int16), rate
+        client = _silma_client()
+        if client is None:
+            return None
+        req = client.synthesize(text)
+        while not req.done.wait(0.1):
+            if gen is not None and gen != _gen:
+                return None                    # stop_speaking(): stop waiting (SILMA still finishes that one sentence)
+        if not req.ok:
+            _warn("silma-fail-" + str(req.error)[:40], f"SILMA could not speak ({req.error}).")
+            return None
+        x, rate = _read_wav(req.path)
+        if SILMA_MATCH_LOUDNESS:
+            x = x / (np.max(np.abs(x)) or 1.0) * 30000
+        first = int(np.argmax(np.abs(x) > 0)) if np.any(x) else 0       # silence SILMA already put before the voice
+        missing = int(rate * settings["lead"]) - first
+        if missing > 0:
+            x = np.concatenate((np.zeros(missing, dtype=x.dtype), x))
+        samples = np.clip(x, -32768, 32767).astype(np.int16)
+        tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"      # write whole, then swap in: no half files
+        _write_wav(tmp, samples, rate)
+        os.replace(tmp, path)
+        return path, samples, rate
+
+
+def render(text, lang="en", gen=None):
     """Dave saying `text`: returns (path of a WAV file, samples, sample rate), or None.
 
     Finished speech is kept in a cache folder, so a phrase he has said before is instant.
+    `gen` is only used by the speech worker so that stop_speaking() can end a long wait for SILMA.
     """
-    voice_name = VOICES.get((lang or "en")[:2].lower())
+    lang = resolve_lang(text, lang)
+    if lang == "ar" and SILMA:
+        made = _render_silma(text, lang, gen)
+        if made is not None or not ARABIC_FALLBACK_TO_PIPER or (gen is not None and gen != _gen):
+            return made
+        # SILMA is missing or failed: carry on with the Piper Arabic voice below
+    voice_name = VOICES.get(lang)
     if voice_name is None:
         _warn("lang-" + str(lang), f"No voice for language '{lang}' yet.")
         return None
-    path = _cache_path(text, voice_name)
+    settings = _settings(lang)
+    path = _cache_path(text, voice_name, settings)
     with _key_lock(path):                       # the same phrase is only ever made once at a time
         if os.path.isfile(path):
             x, rate = _read_wav(path)
             return path, x.astype(np.int16), rate
-        return _make(text, voice_name, path)
+        return _make(text, voice_name, path, settings)
 
 
-def _make(text, voice_name, path):
+def _make(text, voice_name, path, settings):
     model = find_voice(voice_name)
     if model is None:
-        _warn("nofile", f"Voice file {voice_name}.onnx not found. Put it (with its .onnx.json) in a "
-                        "'piper-voices' folder next to the repo, or set SOUNDOS_VOICE_DIR.")
+        _warn("nofile-" + voice_name,
+              f"Voice file {voice_name}.onnx not found. Download it:  python -m piper.download_voices "
+              f"{voice_name}   and put it (with its .onnx.json) in a 'piper-voices' folder next to the "
+              "repo, or set SOUNDOS_VOICE_DIR.")
         return None
     pieces, rate = [], None
     with tempfile.TemporaryDirectory() as tmp:
@@ -244,11 +358,12 @@ def _make(text, voice_name, path):
             _synth_sentence(sentence, model, raw)
             x, rate = _read_wav(raw)
             if pieces:
-                pieces.append(np.zeros(int(rate * SETTINGS["pause"]), dtype=np.int16))
-            pieces.append(_dave_sound(x, rate, SETTINGS))
+                pieces.append(np.zeros(int(rate * settings["pause"]), dtype=np.int16))
+            pieces.append(_dave_sound(x, rate, settings))
     if rate is None:
         return None
-    pieces.insert(0, np.zeros(int(rate * SETTINGS["lead"]), dtype=np.int16))
+    pieces.insert(0, np.zeros(int(rate * settings["lead"]), dtype=np.int16))
+    pieces.append(np.zeros(int(rate * settings.get("tail", 0.0)), dtype=np.int16))
     samples = np.concatenate(pieces)
     tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"     # write whole, then swap in: no half files
     _write_wav(tmp, samples, rate)
@@ -326,6 +441,16 @@ def _mouth(level):
                 pass
 
 
+def _tell_language(lang):
+    """Dave's words (bubbles, click lines, menu) follow the language he is speaking."""
+    try:
+        fn = getattr(_dave_desktop(), "set_language", None)
+        if callable(fn):
+            fn(lang)
+    except Exception:
+        pass
+
+
 def _bubble(text, seconds):
     """Show `text` in Dave's speech bubble."""
     if not BUBBLE:
@@ -360,11 +485,16 @@ def _play(samples_path, samples, rate, gen, text=""):
 def _run_worker():
     global _pending
     while True:
-        text, lang, gen = _q.get()
+        text, lang, gen, deadline = _q.get()
         try:
             if gen == _gen:
-                made = render(text, lang)
-                if made is not None and gen == _gen:
+                t_start = time.perf_counter()
+                made = render(text, lang, gen)
+                if os.environ.get("DAVE_DEBUG"):
+                    print(f"[voice] {lang}: made in {time.perf_counter() - t_start:.1f} s: {text[:40]!r}", flush=True)
+                if deadline is not None and time.perf_counter() > deadline:
+                    pass                                     # a greeting or click line that came too late: skip it
+                elif made is not None and gen == _gen:
                     _play(made[0], made[1], made[2], gen, text)
                 elif made is None and gen == _gen:        # no sound possible: at least show the words
                     seconds = max(2.0, 0.07 * len(text))
@@ -383,13 +513,20 @@ def _run_worker():
 # =====================================================================
 #  Public functions
 # =====================================================================
-def speak(text, lang="en") -> bool:
-    """Dave says `text`. Returns at once; the speech plays in the background and also
-    appears in his speech bubble. Several calls play one after the other.
+def speak(text, lang=None, patience=None) -> bool:
+    """Dave says `text` in `lang` ('en', 'ar', 'ar-EG'... or None / 'auto' to guess it from the
+    letters). Returns at once; the speech plays in the background and also appears in his
+    speech bubble. Several calls play one after the other. His own words (bubbles, menu)
+    switch to the same language.
 
     Returns False only if nothing at all can be done (numpy missing), so that the caller
     can fall back to printing. A language with no voice yet (e.g. Arabic) still shows the
-    words in his bubble, silently."""
+    words in his bubble, silently.
+
+    `patience` (seconds) is for small talk such as his greeting and click lines: if he is already
+    busy talking, the line is skipped, and if it is not ready to play within `patience` seconds
+    it is skipped too (a "hi" that arrives ten seconds late is worse than none). Leave it out
+    for real answers: those always wait their turn."""
     global _pending, _worker
     try:
         if text is None:
@@ -400,15 +537,29 @@ def speak(text, lang="en") -> bool:
         if np is None:
             _warn("numpy", "numpy is missing, so Dave can't speak:  python -m pip install numpy")
             return False
+        lang = resolve_lang(text, lang)
+        _tell_language(lang)
         with _lock:
+            if patience is not None and _pending > 0:
+                return True                      # small talk never queues up behind something else
             _pending += 1
             if _worker is None or not _worker.is_alive():
                 _worker = threading.Thread(target=_run_worker, daemon=True)
                 _worker.start()
-        _q.put((text, lang, _gen))
+        _q.put((text, lang, _gen, None if patience is None else time.perf_counter() + float(patience)))
         return True
     except Exception:
         return False
+
+
+def preload_arabic() -> None:
+    """Start loading SILMA in the background NOW (without speaking), so the first Arabic reply
+    does not have to wait for the model. Safe to call many times; never raises."""
+    try:
+        if SILMA and np is not None:
+            threading.Thread(target=_silma_client, daemon=True).start()
+    except Exception:
+        pass
 
 
 def _warm_one(text, lang):
@@ -419,7 +570,7 @@ def _warm_one(text, lang):
         pass
 
 
-def warm(text, lang="en") -> None:
+def warm(text, lang=None) -> None:
     """Get a phrase ready in the background (without playing it), so Dave can say it
     instantly later. Never raises."""
     try:
