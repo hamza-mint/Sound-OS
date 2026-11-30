@@ -9,17 +9,20 @@ import threading
 import time
 
 def _background_warmup():
-    """Load Piper in-memory in the background and warm up common responses."""
+    """Load English & Arabic Piper models in-memory and warm up top essential replies."""
     try:
         from . import dave_voice
         from .dave_character import GREETING
-        from .dave_desktop import CLICK_LINES
-        model = dave_voice.find_voice("en_US-lessac-medium")
-        if model:
-            dave_voice.get_piper_voice(model)
-        phrases = (GREETING,) + CLICK_LINES + getattr(dave_voice, "COMMON_PHRASES", ())
-        for p in phrases:
+        en_model = dave_voice.find_voice("en_US-lessac-medium")
+        if en_model:
+            dave_voice.get_piper_voice(en_model)
+        if dave_voice.has_arabic_voice():
+            dave_voice.preload_arabic()
+        for p in (GREETING, "Yes?", "Done!", "Sorry, I did not understand that.", "Goodbye!"):
             dave_voice.warm(p, "en")
+        if dave_voice.has_arabic_voice():
+            for p in ("تم.", "نعم؟", "مفهمتش.", "مع السلامة!", "تم رفع الصوت.", "تم خفض الصوت."):
+                dave_voice.warm(p, "ar")
     except Exception:
         pass
 
@@ -224,7 +227,24 @@ try:
         set_mouth,
     )
 except Exception:
-    pass
+    def stop() -> None:
+        pass
+    def start() -> None:
+        pass
+    def on_wake() -> None:
+        pass
+    def on_heard(*args, **kwargs) -> None:
+        pass
+    def on_done(*args, **kwargs) -> None:
+        pass
+    def say(*args, **kwargs) -> None:
+        pass
+    def hush() -> None:
+        pass
+    def set_level(*args, **kwargs) -> None:
+        pass
+    def set_mouth(*args, **kwargs) -> None:
+        pass
 
 __all__ = [
     "notify",

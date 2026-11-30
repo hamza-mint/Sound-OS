@@ -37,6 +37,22 @@ def _has_prompt_evidence(matched_clauses: list[str], probe_norm: str) -> bool:
     return True
 
 
+def _fast_transcribe(model, wav_path: str, language: str, use_prompt: bool = True):
+    """Run a greedy (beam_size=1) recovery decode without breaking test stubs."""
+    prev = getattr(model, "_force_beam_size", None)
+    try:
+        model._force_beam_size = 1
+        return model.transcribe(wav_path, language=language, use_prompt=use_prompt)
+    finally:
+        if prev is None:
+            try:
+                delattr(model, "_force_beam_size")
+            except Exception:
+                pass
+        else:
+            model._force_beam_size = prev
+
+
 def _verify_ar_prompt(model: SpeechToText, wav_path: str, text: str, prompt_clauses: list[str]):
     """Return (verified_text, probe_text). Blanks `text` if it echoes PROMPTS['ar'] without audio backing."""
     from intent_parser.normalize import normalize as norm_ar
@@ -45,7 +61,7 @@ def _verify_ar_prompt(model: SpeechToText, wav_path: str, text: str, prompt_clau
     matched = [pc for pc in prompt_clauses if pc in norm_text]
     if not matched and not any(p in text for p in ["اقفل،", "سكر", "المتصفح الصوت", "انشئ ملفات"]):
         return text, None
-    probe_text, _ = model.transcribe(wav_path, language="ar", use_prompt=False)
+    probe_text, _ = _fast_transcribe(model, wav_path, language="ar", use_prompt=False)
     if matched and not _has_prompt_evidence(matched, norm_ar(probe_text)):
         return "", probe_text
     return text, probe_text
@@ -68,7 +84,7 @@ def _recover_transcript(model: SpeechToText, wav_path: str, text: str, lang: str
         return text, lang
 
     other_lang = "en" if lang == "ar" else "ar"
-    other_text, other_l = model.transcribe(wav_path, language=other_lang)
+    other_text, other_l = _fast_transcribe(model, wav_path, language=other_lang)
     if other_text and other_l == "ar":
         other_text, ar_probe = _verify_ar_prompt(model, wav_path, other_text, prompt_clauses)
         if probe_text is None and ar_probe is not None:
@@ -79,12 +95,12 @@ def _recover_transcript(model: SpeechToText, wav_path: str, text: str, lang: str
         return probe_text, "ar"
     if other_text and parse(other_text, allow_llm=False).get("intent") != "unknown":
         return other_text, other_l
-    # Fallback: prompt-free decode in the originally detected language
-    lang_probe, _ = model.transcribe(wav_path, language=lang, use_prompt=False)
+    # Fallback: fast greedy prompt-free decode in the originally detected language
+    lang_probe, _ = _fast_transcribe(model, wav_path, language=lang, use_prompt=False)
     if lang_probe and parse(lang_probe, allow_llm=False).get("intent") != "unknown":
         return lang_probe, lang
-    # Final fast STT attempt: prompt-free decode in the alternative language before giving up to LLM
-    other_probe, _ = model.transcribe(wav_path, language=other_lang, use_prompt=False)
+    # Final fast STT attempt: greedy prompt-free decode in the alternative language before LLM
+    other_probe, _ = _fast_transcribe(model, wav_path, language=other_lang, use_prompt=False)
     if other_probe and parse(other_probe, allow_llm=False).get("intent") != "unknown":
         return other_probe, other_lang
     return text, lang

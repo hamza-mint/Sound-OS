@@ -186,7 +186,7 @@ class SpeechToText:
             return None
 
     # ---------- decoding ----------
-    def _decode(self, audio, language, use_prompt, custom_prompt=None):
+    def _decode(self, audio, language, use_prompt, custom_prompt=None, beam_size=None):
         if custom_prompt is not None:
             prompt = custom_prompt
         elif not use_prompt:
@@ -199,7 +199,7 @@ class SpeechToText:
         segments, info = self.model.transcribe(
             audio,
             language=language,
-            beam_size=_beam_size(),   # 5 by default: see _beam_size()
+            beam_size=_beam_size() if beam_size is None else beam_size,
             initial_prompt=prompt,
             temperature=0.0,                    # no slow retries
             condition_on_previous_text=False,   # less repetition
@@ -222,11 +222,13 @@ class SpeechToText:
         self._decode_conf = self._confidence(kept) if text else 0.0
         return text, info
 
-    def transcribe(self, audio, language=None, use_prompt=True, prompt=None):
+    def transcribe(self, audio, language=None, use_prompt=True, prompt=None, beam_size=None):
         """audio: path or array (16 kHz mono). language: None | 'ar' | 'en'.
         Returns (text, lang)."""
         import os
         audio = self._load(audio)
+        if beam_size is None:
+            beam_size = getattr(self, "_force_beam_size", None)
         self.last_candidates = []        # what the auto-detect step produced (used by run_live.py to show it)
 
         # 1) too short / too quiet -> do not even run the model
@@ -243,17 +245,17 @@ class SpeechToText:
 
         # 2) language given by the caller or env
         if language in ALLOWED_LANGS:
-            text, _ = self._decode(audio, language, use_prompt, custom_prompt=prompt)
+            text, _ = self._decode(audio, language, use_prompt, custom_prompt=prompt, beam_size=beam_size)
             self.last_confidence = self._decode_conf
             return text, language
 
         # 3) auto-detect, then restrict to ar/en
-        text, info = self._decode(audio, None, use_prompt, custom_prompt=prompt)
+        text, info = self._decode(audio, None, use_prompt, custom_prompt=prompt, beam_size=beam_size)
         lang = info.language
         probs = dict(info.all_language_probs or [])
         if lang not in ALLOWED_LANGS:
             lang = max(ALLOWED_LANGS, key=lambda l: probs.get(l, 0.0))
-            text, _ = self._decode(audio, lang, use_prompt, custom_prompt=prompt)
+            text, _ = self._decode(audio, lang, use_prompt, custom_prompt=prompt, beam_size=beam_size)
         if text and re.search(r"[\u0621-\u064A\u0671-\u06D3]", text):
             lang = "ar"
         self.last_candidates = [{"lang": lang, "text": text, "score": probs.get(lang)}]

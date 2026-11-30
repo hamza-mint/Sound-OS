@@ -1,19 +1,41 @@
 import json
 import logging
+import logging.handlers
 import os
 import time
 from typing import Dict, Any, Callable, Optional
 
-# إعداد سجل الأمان (Security Audit Log) لتوثيق كل قرار موافقة أو رفض
+# إعداد سجل الأمان (Security Audit Log) مع Log Rotation
 LOG_FILE = os.path.join(os.path.dirname(__file__), "security_audit.log")
-try:
-    logging.basicConfig(
-        filename=LOG_FILE,
-        level=logging.INFO,
-        format="%(asctime)s | %(levelname)s | %(message)s",
-    )
-except OSError:      # read-only install folder: keep working, log to stderr instead of crashing at import
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
+MAX_LOG_BYTES = 5 * 1024 * 1024  # 5 MB
+BACKUP_COUNT = 3
+
+# إعداد RotatingFileHandler لتدوير الملفات تلقائياً
+def _setup_logging():
+    """Configure security audit log with rotation (5MB max, 3 backups)."""
+    logger = logging.getLogger("soundos.safety")
+    logger.setLevel(logging.INFO)
+
+    # Avoid duplicate handlers on re-import
+    if logger.handlers:
+        return logger
+
+    try:
+        handler = logging.handlers.RotatingFileHandler(
+            LOG_FILE,
+            maxBytes=MAX_LOG_BYTES,
+            backupCount=BACKUP_COUNT,
+            encoding="utf-8",
+        )
+        handler.setFormatter(logging.Formatter("%(asctime)s | %(levelname)s | %(message)s"))
+        logger.addHandler(handler)
+    except OSError:  # read-only install folder: log to stderr instead of crashing at import
+        logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
+        return logging.getLogger("soundos.safety.fallback")
+
+    return logger
+
+logger = _setup_logging()
 
 # كلمات التأكيد والرفض المدعومة بالعامية المصرية والعربية والإنجليزية
 YES_WORDS = {
@@ -71,7 +93,7 @@ class SafetyLayer:
         """Record dangerous command confirmation timestamp to enforce cooldown."""
         if intent in self.dangerous_intents:
             self.last_dangerous_time[intent] = time.monotonic()
-            logging.info(f"COOLDOWN_ACTIVATED | intent={intent} | duration={self.cooldown_seconds}s")
+            logger.info(f"COOLDOWN_ACTIVATED | intent={intent} | duration={self.cooldown_seconds}s")
 
     @staticmethod
     def _load_config(path: str) -> Dict[str, Any]:
@@ -90,7 +112,7 @@ class SafetyLayer:
             "safe_intents": [
                 "open_app", "close_app", "volume_up", "volume_down", "mute",
                 "brightness_up", "brightness_down", "create_file", "open_folder",
-                "web_search", "play_media", "send_message"
+                "web_search", "play_media", "send_message", "exit_app"
             ],
             "dangerous_intents": ["shutdown", "delete_file"],
             "allowed_apps": [
@@ -106,7 +128,8 @@ class SafetyLayer:
         }
 
     def _is_safe_path(self, target_path: str) -> bool:
-        """منع ثغرات Path Traversal (مثل ../../etc) وحصر التعامل داخل المجلدات والملفات الآمنة فقط."""
+        """منع ثغرات Path Traversal (مثل ../../etc) وحصر التعامل داخل المجلدات والملفات الآمنة فقط.
+        Also resolves symlinks to prevent symlink-based escape attacks."""
         if not target_path or ".." in target_path or "\\" in target_path:
             return False
 
@@ -119,10 +142,12 @@ class SafetyLayer:
         if target_path.strip().lower() in CANONICAL_FOLDERS:
             return True
 
-        # 3. المسارات الكاملة داخل المجلدات الآمنة
+        # 3. المسارات الكاملة داخل المجلدات الآمنة - resolve symlinks first
         abs_target = os.path.abspath(os.path.expanduser(target_path))
+        # Resolve any symlinks to prevent symlink-based path traversal
+        real_target = os.path.realpath(abs_target)
         return any(
-            abs_target == safe_dir or abs_target.startswith(safe_dir + os.sep)
+            real_target == safe_dir or real_target.startswith(safe_dir + os.sep)
             for safe_dir in self.safe_directories
         )
 
@@ -289,7 +314,7 @@ class SafetyLayer:
             else:
                 # ب) معيار CONTRACT.md: إرجاع decision="confirm" لـ main.py ليسأل المستخدم
                 confirm_prompt = "Are you sure?" if lang == "en" else "متأكد؟"
-                logging.info(f"CONFIRM_REQUIRED | intent={intent} | prompt='{confirm_prompt}'")
+                logger.info(f"CONFIRM_REQUIRED | intent={intent} | prompt='{confirm_prompt}'")
                 return {
                     "decision": "confirm",
                     "message": confirm_prompt,
@@ -305,7 +330,7 @@ class SafetyLayer:
             "lang": lang,
             "raw_text": raw_text,
         }
-        logging.info(f"APPROVED | intent={intent} | params={params} | text='{raw_text}'")
+        logger.info(f"APPROVED | intent={intent} | params={params} | text='{raw_text}'")
 
         return {
             "decision": "allow",
@@ -319,7 +344,7 @@ class SafetyLayer:
     def _reject(cmd: Dict[str, Any], reason: str, decision: str = "block") -> Dict[str, Any]:
         """تسجيل سبب الرفض في سجل الأمان وإرجاع كائن الرفض."""
         intent = cmd.get("intent", "unknown") if isinstance(cmd, dict) else "malformed"
-        logging.warning(f"REJECTED | intent={intent} | reason={reason}")
+        logger.warning(f"REJECTED | intent={intent} | reason={reason}")
         return {
             "decision": decision,
             "message": reason,

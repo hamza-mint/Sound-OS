@@ -23,7 +23,7 @@ from stt import transcribe, transcribe_probe
 from intent_parser import parse, parse_yes_no, split_compound
 from safety import check, notify_confirmed
 from executor import execute
-from ui_tts import speak, notify, play_wake_ack, play_done_sound, wait_until_silent, strip_own_speech
+from ui_tts import speak, notify, play_wake_ack, play_done_sound, wait_until_silent, strip_own_speech, stop
 try:
     from ui_tts.dave_bridge import on_wake, on_heard, on_done, say as say_bubble, hush
 except ImportError:
@@ -230,6 +230,7 @@ def handle(text, ask_yes_no, lang_hint=None, confidence=None):
 
     results = []
     all_success = True
+    should_exit = False
     lang = "ar" if _ARABIC.search(text) else (lang_hint or "en")
 
     for i, cmd in enumerate(commands, 1):
@@ -262,6 +263,8 @@ def handle(text, ask_yes_no, lang_hint=None, confidence=None):
 
         if ok:
             print(f"   • Result:   ✅ {msg} (completed in {cmd_time:.2f}s)")
+            if intent == "exit_app":
+                should_exit = True
         else:
             all_success = False
             print(f"   • Result:   ❌ {msg} (failed in {cmd_time:.2f}s)")
@@ -281,7 +284,7 @@ def handle(text, ask_yes_no, lang_hint=None, confidence=None):
     total_elapsed = time.perf_counter() - t_start
     print(f"[Sound OS] ⏱ Total Duration: {total_elapsed:.2f}s")
     print(f"[Sound OS] ──────────────────────────────────────────────\n")
-    return {"success": all_success, "message": combined_msg, "results": results}
+    return {"success": all_success, "message": combined_msg, "results": results, "exit": should_exit}
 
 
 def listen_utterance(resolve_open_close: bool = True, prompt_user: bool = False):
@@ -334,6 +337,13 @@ if __name__ == "__main__":
     if args.no_ui:
         os.environ["SOUNDOS_NO_UI"] = "1"
     _setup_llm(block=bool(args.text or args.wav))     # single-shot modes wait for it; the live loop does not
+    if not args.text:
+        try:
+            import threading as _th
+            from stt import get_model as _preload_stt
+            _th.Thread(target=_preload_stt, daemon=True).start()
+        except Exception:
+            pass
     if args.text:
         on_wake()
         handle(args.text, ask_yes_no=lambda: input("yes/no> "))
@@ -363,8 +373,14 @@ if __name__ == "__main__":
                     say_bubble("Heard you, thinking...", seconds=6)
                 except Exception:
                     pass
-                handle(pending_cmd, ask_yes_no=listen_text)
-            else:
+                res = handle(pending_cmd, ask_yes_no=listen_text)
+                if res.get("exit"):
+                    wait_until_silent(timeout=4.0)
+                    try:
+                        stop()
+                    except Exception:
+                        pass
+                    break
                 print("\n[Sound OS] 🔔 Wake word detected!")
                 on_wake()
                 # TTS speaks wake response naturally (no static i_am_here.wav file)
@@ -374,12 +390,19 @@ if __name__ == "__main__":
                 stt_data = listen_utterance(prompt_user=True)
                 raw_text = stt_data.get("text", "")
                 if raw_text:
-                    handle(
+                    res = handle(
                         raw_text,
                         ask_yes_no=listen_text,
                         lang_hint=stt_data.get("lang"),
                         confidence=stt_data.get("confidence"),
                     )
+                    if res.get("exit"):
+                        wait_until_silent(timeout=4.0)
+                        try:
+                            stop()
+                        except Exception:
+                            pass
+                        break
                 else:
                     print("[Sound OS] 🔇 No speech detected.", flush=True)
                     on_done(False)

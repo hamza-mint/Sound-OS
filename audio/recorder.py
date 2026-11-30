@@ -26,9 +26,10 @@ import time
 import wave
 from array import array
 from collections import deque
-from typing import List, Optional, Any
+from typing import List, Optional, Any, Tuple
 
 import numpy as np
+from scipy.signal import wiener, butter, filtfilt
 
 SAMPLE_RATE = 16000          # Hz  (Whisper requirement)
 CHANNELS = 1                 # mono
@@ -46,6 +47,12 @@ CONTINUE_RATIO = 0.6         # once speaking, only energy below 60% of the start
 QUIET_PEAK = 8192            # clips whose loudest sample is below 25% of full scale get lifted ...
 TARGET_PEAK = 16384          # ... to about 50% of full scale (-6 dBFS) ...
 MAX_GAIN = 8.0               # ... but never by more than 8x (+18 dB), so noise is not blown up
+
+# Spectral VAD parameters
+SPEECH_BAND_LOW = 300        # Hz - lower bound of speech energy band
+SPEECH_BAND_HIGH = 3400      # Hz - upper bound of speech energy band (telephony band)
+SPECTRAL_FLOOR_DB = -40.0    # minimum spectral floor in dB
+SPECTRAL_GATE_DB = -25.0     # gating threshold in dB relative to peak
 
 
 def _log(msg: str) -> None:
@@ -78,7 +85,8 @@ def rms(buf: bytes) -> float:
 
 
 def compute_threshold(noise_levels: List[float]) -> float:
-    """Derive a speech threshold from ambient-noise RMS measurements."""
+    """Derive a speech threshold from ambient-noise RMS measurements.
+    Uses 25th percentile for robust noise floor estimation, with floor/ceiling bounds."""
     try:
         floor = _env_float("SOUNDOS_MIN_RMS", 300.0)
         if not noise_levels:
@@ -90,6 +98,143 @@ def compute_threshold(noise_levels: List[float]) -> float:
         return min(max(floor, noise * 3.0), 3000.0)
     except Exception:
         return 300.0
+
+
+def compute_spectral_threshold(noise_frames: List[np.ndarray], sr: int = SAMPLE_RATE) -> float:
+    """Compute speech threshold from spectral analysis of noise frames.
+    Returns RMS-equivalent threshold for VAD based on speech-band energy."""
+    try:
+        if not noise_frames:
+            return 300.0
+
+        # Concatenate noise frames
+        noise = np.concatenate(noise_frames).astype(np.float64)
+        if len(noise) < 512:
+            # Fall back to simple RMS
+            return compute_threshold([float(np.sqrt(np.mean(n**2))) for n in noise_frames])
+
+        # Check if noise is essentially constant (DC only) - bandpass would give near-zero
+        # Use RMS variation as a proxy
+        if np.std(noise) < 10.0:  # Very low variation = likely constant/tone
+            return compute_threshold([float(np.sqrt(np.mean(n**2))) for n in noise_frames])
+
+        # Compute power spectral density using Welch's method (scipy for correct normalization)
+        from scipy.signal import welch
+        nperseg = min(512, len(noise) // 4)
+        freqs, psd = welch(noise, fs=sr, nperseg=nperseg, noverlap=nperseg // 2)
+
+        # Focus on speech band (300-3400 Hz)
+        speech_mask = (freqs >= SPEECH_BAND_LOW) & (freqs <= SPEECH_BAND_HIGH)
+        speech_energy = psd[speech_mask]
+
+        if len(speech_energy) == 0:
+            return 300.0
+
+        # Compute RMS-equivalent noise floor in the speech band
+        # Parseval's theorem: sum of PSD over frequencies = variance (RMS^2)
+        # psd is power spectral density (power per Hz)
+        # Integrate over speech band to get total power, then take sqrt for RMS
+        freq_resolution = freqs[1] - freqs[0]  # Hz per bin
+        speech_power = np.sum(speech_energy) * freq_resolution  # Total power in speech band
+        speech_band_rms = np.sqrt(max(speech_power, 1e-10))
+
+        # Gate threshold: speech-band RMS + margin
+        # Use a multiplier that gives reasonable sensitivity (3x ~ 10 dB)
+        threshold_rms = speech_band_rms * 3.0
+
+        return float(np.clip(threshold_rms, 200.0, 2000.0))
+    except Exception:
+        return 300.0
+
+
+def spectral_gate(pcm: bytes, noise_profile: Optional[np.ndarray] = None, sr: int = SAMPLE_RATE) -> bytes:
+    """Apply spectral gating (Wiener-like filtering) to reduce stationary noise.
+
+    Args:
+        pcm: Raw 16-bit PCM audio bytes
+        noise_profile: Optional pre-computed noise magnitude spectrum (from silence frames)
+        sr: Sample rate
+
+    Returns:
+        Filtered PCM bytes
+    """
+    try:
+        if os.environ.get("SOUNDOS_SPECTRAL_GATE", "1") == "0":
+            return pcm
+
+        x = np.frombuffer(pcm[: len(pcm) - (len(pcm) % 2)], dtype=np.int16).astype(np.float64)
+        if len(x) < 512:
+            return pcm
+
+        # If no noise profile provided, estimate from first 200ms (assumed silence)
+        if noise_profile is None:
+            silence_samples = min(int(0.2 * sr), len(x) // 4)
+            noise_segment = x[:silence_samples] if silence_samples > 0 else x[:256]
+            noise_profile = np.abs(np.fft.rfft(noise_segment))
+
+        # STFT parameters
+        nperseg = 512
+        hop = nperseg // 4  # 75% overlap
+        window = np.hanning(nperseg)
+
+        # Compute STFT
+        n_frames = 1 + (len(x) - nperseg) // hop
+        stft = np.zeros((n_frames, nperseg // 2 + 1), dtype=np.complex128)
+
+        for i in range(n_frames):
+            start = i * hop
+            frame = x[start:start+nperseg]
+            if len(frame) < nperseg:
+                frame = np.pad(frame, (0, nperseg - len(frame)))
+            stft[i] = np.fft.rfft(frame * window)
+
+        # Magnitude and phase
+        mag = np.abs(stft)
+        phase = np.angle(stft)
+
+        # Wiener-like gain: signal / (signal + noise)
+        # Ensure noise_profile matches frequency bins
+        if len(noise_profile) != mag.shape[1]:
+            # Resize noise profile
+            noise_profile = np.interp(
+                np.linspace(0, 1, mag.shape[1]),
+                np.linspace(0, 1, len(noise_profile)),
+                noise_profile
+            )
+
+        # Apply spectral gate: suppress bins below threshold
+        noise_floor = noise_profile + 1e-10
+        snr = mag / noise_floor
+
+        # Soft gating: smooth transition
+        gate = np.clip((snr - 1.5) / 2.0, 0, 1)  # 0 for SNR<1.5, 1 for SNR>3.5
+        gate = gate ** 0.5  # Square root for softer transition
+
+        # Apply gain
+        mag_filtered = mag * gate
+
+        # Reconstruct
+        stft_filtered = mag_filtered * np.exp(1j * phase)
+
+        # ISTFT with overlap-add
+        y = np.zeros(len(x) + nperseg)
+        for i in range(n_frames):
+            frame = np.fft.irfft(stft_filtered[i], n=nperseg)
+            start = i * hop
+            y[start:start+nperseg] += frame * window
+
+        # Trim to original length
+        y = y[:len(x)]
+
+        # Normalize to prevent clipping
+        peak = np.abs(y).max()
+        if peak > 32000:
+            y = y * (32000.0 / peak)
+
+        return np.clip(np.rint(y), -32768, 32767).astype(np.int16).tobytes()
+    except Exception as exc:
+        _log(f"spectral_gate skipped: {exc}")
+        return pcm
 
 
 def write_wav(path: str, pcm: bytes) -> bool:
@@ -153,8 +298,9 @@ class _Resampler:
 
 
 def polish_pcm(pcm: bytes) -> bytes:
-    """Clean a finished utterance before STT: remove DC offset, lift a very quiet recording.
-    Quiet laptop mics are a common cause of wrong Arabic transcripts. Never clips. SOUNDOS_NORMALIZE=0 skips it."""
+    """Clean a finished utterance before STT: remove DC offset, lift a very quiet recording,
+    apply spectral gating for noise reduction. Quiet laptop mics are a common cause of wrong
+    Arabic transcripts. Never clips. SOUNDOS_NORMALIZE=0 skips it."""
     try:
         if os.environ.get("SOUNDOS_NORMALIZE", "1") == "0" or len(pcm) < 2:
             return pcm
@@ -165,7 +311,14 @@ def polish_pcm(pcm: bytes) -> bytes:
             _log("mic is clipping (too loud): lower the input gain in pavucontrol / system sound settings")
         elif 0 < peak < QUIET_PEAK:
             x *= min(TARGET_PEAK / peak, MAX_GAIN)
-        return np.clip(np.rint(x), -32768, 32767).astype(np.int16).tobytes()
+
+        # Convert back to bytes for spectral gating
+        pcm_normalized = np.clip(np.rint(x), -32768, 32767).astype(np.int16).tobytes()
+
+        # Apply spectral gating to reduce stationary noise (fan, AC, etc.)
+        pcm_filtered = spectral_gate(pcm_normalized)
+
+        return pcm_filtered
     except Exception as exc:
         _log(f"polish_pcm skipped: {exc}")
         return pcm
@@ -509,6 +662,7 @@ def _record_utterance(max_seconds: float, silence_seconds: float, is_wake: bool 
     preroll: deque = deque(maxlen=PREROLL_BLOCKS)
     frames: List[bytes] = []
     noise_levels: List[float] = []
+    noise_frames: List[np.ndarray] = []  # For spectral threshold
     threshold = 300.0
     started = False
     loud_run = 0
@@ -527,12 +681,23 @@ def _record_utterance(max_seconds: float, silence_seconds: float, is_wake: bool 
                 break
             level = rms(block)
 
+            # Convert block to numpy for spectral analysis
+            block_np = np.frombuffer(block[: len(block) - (len(block) % 2)], dtype=np.int16).astype(np.float64)
+
             # 1) Calibrate ambient noise from the first few blocks.
             if i < calib_blocks:
                 noise_levels.append(level)
+                noise_frames.append(block_np)
                 preroll.append(block)
                 if i == calib_blocks - 1:
-                    threshold = compute_threshold(noise_levels)
+                    # Use spectral threshold if available, fall back to RMS
+                    if len(noise_frames) >= 4:
+                        spectral_thresh = compute_spectral_threshold(noise_frames)
+                        rms_thresh = compute_threshold(noise_levels)
+                        # Use the more conservative (higher) threshold to avoid false triggers
+                        threshold = max(spectral_thresh, rms_thresh)
+                    else:
+                        threshold = compute_threshold(noise_levels)
                 continue
 
             loud = level > threshold
@@ -541,6 +706,9 @@ def _record_utterance(max_seconds: float, silence_seconds: float, is_wake: bool 
             # 2) Waiting for the user to start talking.
             if not started:
                 preroll.append(block)
+                # Also collect noise frames during pre-speech for better noise profile
+                if not loud and len(noise_frames) < 50:  # Keep building noise profile
+                    noise_frames.append(block_np)
                 loud_run = loud_run + 1 if loud else 0
                 if loud_run >= (1 if is_wake else START_BLOCKS):
                     started = True

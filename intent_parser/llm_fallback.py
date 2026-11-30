@@ -304,7 +304,7 @@ def _call_ollama(prompt_text: str, timeout: float) -> dict:
         "model": MODEL, "prompt": prompt_text,
         "stream": False, "format": "json",
         "think": False, "keep_alive": "30m",
-        "options": {"temperature": 0, "num_predict": 64},
+        "options": {"temperature": 0, "num_predict": 36, "num_ctx": 1024, "stop": ["\n"]},
     }).encode()
     req = urllib.request.Request(URL, body, {"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -318,7 +318,8 @@ def ask_llm_ex(text, timeout=None, quiet=False):
     if not isinstance(text, str) or not text.strip():
         return "unknown", None
     prompt_str = _prompt()
-    cache_key = (MODEL, prompt_str, text.strip())
+    from .normalize import normalize as _norm
+    cache_key = (MODEL, prompt_str, _norm(text) or text.strip())
     cached = _cache_get(cache_key)
     if cached is not None:
         return cached

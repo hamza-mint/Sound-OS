@@ -561,6 +561,21 @@ def r_open_website(t):
     return None
 
 
+EXIT_PHRASES = W(
+    "goodbye", "good bye", "bye bye", "see ya", "see you",
+    "سلام", "سلامو", "سلام عليكم", "مع السلامة", "مع السلامه",
+    "باي باي",
+)
+_EXIT_EXTRA = re.compile(r"^(?:exit sound ?os|quit sound ?os|اقفل البرنامج)$")
+
+
+def r_exit_app(t):
+    s = t.strip()
+    if re.fullmatch(EXIT_PHRASES, s) or _EXIT_EXTRA.fullmatch(s):
+        return ("exit_app", {})
+    return None
+
+
 def r_open_app(t):
     if has(CLOSE, t):
         return None
@@ -576,7 +591,8 @@ RULES = [r_web_search,       # strong, anchored verb; checked first so "search h
          r_shutdown, r_delete_file,                              # dangerous before harmless
          r_mute, r_brightness, r_volume,
          r_create_file, r_open_folder, r_play_media,
-         r_send_message, r_open_website, r_close_app, r_open_app]
+         r_send_message, r_open_website, r_close_app, r_open_app,
+         r_exit_app]
 
 
 # --------------------------------------------------------------- public API
@@ -631,6 +647,7 @@ def _prepare(raw):
     t = re.sub(r"\b(?:اكسال|اكسيل|إكسيل|إكسال)\b", "اكسل", t)
     t = re.sub(r"\b(?:حالي|هالي)\s+(?:سو|سوت|صو)\b", "علي الصوت", t)
     t = re.sub(r"\bهل\s+(?:يصد|يسد|يست)\b", "علي الصوت", t)
+    t = re.sub(r"\b(?:عبن|وبين|ابين)\s+في\s+صبق\b", "open facebook", t)
 
     # NOTE: We previously had a _repair_whisper_close_open_mishearing() function here
     # that tried to convert "افتح المتصفح" -> "اقفل المتصفح" assuming Whisper mishears

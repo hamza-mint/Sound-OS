@@ -113,7 +113,8 @@ def test_polish_removes_dc_offset():
     assert abs(out.mean()) < 50
 
 
-def test_polish_lifts_quiet_speech_but_caps_the_gain():
+def test_polish_lifts_quiet_speech_but_caps_the_gain(monkeypatch):
+    monkeypatch.setenv("SOUNDOS_SPECTRAL_GATE", "0")
     quiet = tone(300, 0.5, SAMPLE_RATE, amp=1500)
     out = np.frombuffer(polish_pcm(pcm(quiet)), np.int16)
     assert 1.5 * np.abs(quiet).max() < np.abs(out).max() <= 8.0 * np.abs(quiet).max() + 2
@@ -122,7 +123,8 @@ def test_polish_lifts_quiet_speech_but_caps_the_gain():
     assert np.abs(out2).max() <= 8 * 100 + 2
 
 
-def test_polish_leaves_normal_and_loud_speech_alone():
+def test_polish_leaves_normal_and_loud_speech_alone(monkeypatch):
+    monkeypatch.setenv("SOUNDOS_SPECTRAL_GATE", "0")
     normal = tone(300, 0.5, SAMPLE_RATE, amp=12000)
     out = np.frombuffer(polish_pcm(pcm(normal)), np.int16)
     assert np.abs(out - normal).max() < 5                                # only DC (~0) removed
@@ -165,6 +167,7 @@ def run_script(monkeypatch, levels, **kw):
     ScriptedMic.levels = levels
     monkeypatch.setattr(recorder, "MicStream", ScriptedMic)
     monkeypatch.setenv("SOUNDOS_NORMALIZE", "0")
+    monkeypatch.setenv("SOUNDOS_SPECTRAL_GATE", "0")
     path = _record_utterance(10.0, kw.get("silence", 0.3))
     with wave.open(path) as w:
         return w.getnframes() / w.getframerate()
@@ -173,6 +176,7 @@ def run_script(monkeypatch, levels, **kw):
 def test_soft_word_ending_does_not_cut_the_recording(monkeypatch):
     """Threshold is 300. A soft tail at 0.8x threshold (like a final ح or ه) is still speech,
     so the recording keeps going until real silence (the soft part lasts 0.45 s, longer than the 0.3 s silence limit)."""
+    monkeypatch.setenv("SOUNDOS_SPECTRAL_GATE", "0")
     quiet = [50] * 8                                                     # calibration -> threshold = 300
     speech = [2000] * 10
     soft_tail = [200] * 15                                               # 200 > 0.6*300 = 180: still speaking

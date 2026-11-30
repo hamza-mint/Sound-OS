@@ -15,7 +15,8 @@
     "open_folder",
     "web_search",
     "play_media",
-    "send_message"
+    "send_message",
+    "exit_app"
   ],
   "dangerous_intents": [
     "shutdown",
@@ -41,7 +42,6 @@
     "كروم",
     "جوجل كروم",
     "terminal",
-    "bash",
     "الطرفية",
     "شاشة الأوامر",
     "الترمينال",

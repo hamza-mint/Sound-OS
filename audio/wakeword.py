@@ -13,6 +13,7 @@ Optional environment variables:
     SOUNDOS_WAKE_THRESHOLD      openwakeword score threshold   (default: 0.5)
     SOUNDOS_WAKE_ENERGY_RMS     fixed RMS threshold for energy fallback
                                 (default: auto-calibrated from ambient noise)
+    SOUNDOS_SPECTRAL_GATE       enable spectral gating for noise reduction (default: 1)
 
 CONTRACT.md Rule 1: wait_for_wake_word() NEVER raises. (KeyboardInterrupt is
 deliberately not swallowed so Ctrl+C can still stop the program.)
@@ -25,13 +26,19 @@ import sys
 import tempfile
 import threading
 import time
-from typing import Optional
+from typing import Optional, List
 
-from .recorder import SAMPLE_WIDTH, MicStream, compute_threshold, rms, record_utterance
+import numpy as np
+
+from .recorder import SAMPLE_WIDTH, MicStream, compute_threshold, rms, record_utterance, compute_spectral_threshold, spectral_gate
 
 WAKE_BLOCK_SAMPLES = 1280        # 80 ms - frame size expected by openwakeword
 ENERGY_TRIGGER_BLOCKS = 3        # ~240 ms of sustained loudness
 CALIBRATION_BLOCKS = 8           # ~640 ms ambient measurement
+
+# Spectral VAD parameters for wake word detection
+WAKE_SPECTRAL_FLOOR_DB = -45.0   # slightly lower floor for wake detection (more sensitive)
+WAKE_SPECTRAL_GATE_DB = -20.0    # gating threshold in dB
 
 _oww_model = None                # cached openwakeword model
 _oww_failed = False              # don't retry loading after a failure
@@ -380,7 +387,8 @@ def _classify(text: str, full_decode=None):
 
 
 def _wait_phrase_or_enter() -> bool:
-    """Wake on 'Hey Dave' / 'Hi Dave', combined wake+command, or direct command using continuous stream VAD."""
+    """Wake on 'Hey Dave' / 'Hi Dave', combined wake+command, or direct command using continuous stream VAD.
+    Enhanced with spectral noise threshold and spectral gating for better noise immunity."""
     global _pending_command, _pending_audio
     try:
         from stt import transcribe_wake, transcribe
@@ -393,7 +401,7 @@ def _wait_phrase_or_enter() -> bool:
 
     _log("Listening... Say 'Hey Dave' or speak a direct command (or press Enter)")
     from collections import deque
-    from .recorder import MicStream, BLOCK_SAMPLES, BLOCK_MS, rms, compute_threshold
+    from .recorder import MicStream, BLOCK_SAMPLES, BLOCK_MS, rms, compute_threshold, compute_spectral_threshold, spectral_gate
     import numpy as np
 
     mic = MicStream(BLOCK_SAMPLES)
@@ -405,6 +413,7 @@ def _wait_phrase_or_enter() -> bool:
     started = False
     silent_run = 0
     noise_samples = []
+    noise_frames = []  # For spectral threshold
     threshold = 300.0
     calibrated = False
     blocks_read = 0
@@ -425,19 +434,30 @@ def _wait_phrase_or_enter() -> bool:
                 continue
 
             level = rms(block)
+            block_np = np.frombuffer(block[: len(block) - (len(block) % 2)], dtype=np.int16).astype(np.float64)
 
             # Quick initial calibration (first 6 blocks = ~180 ms)
             if not calibrated:
                 noise_samples.append(level)
+                noise_frames.append(block_np)
                 preroll.append(block)
                 if len(noise_samples) >= 6:
-                    threshold = compute_threshold(noise_samples)
+                    # Use spectral threshold for better noise immunity
+                    if len(noise_frames) >= 4:
+                        spectral_thresh = compute_spectral_threshold(noise_frames)
+                        rms_thresh = compute_threshold(noise_samples)
+                        threshold = max(spectral_thresh, rms_thresh)
+                    else:
+                        threshold = compute_threshold(noise_samples)
                     calibrated = True
                 continue
 
             # Continuously adapt background noise floor while idle, bounded to safe range [200.0, 800.0]
             if not started and level < threshold * 1.5:
                 threshold = min(800.0, max(200.0, 0.98 * threshold + 0.02 * max(level * 1.5, 200.0)))
+                # Also collect noise frames for ongoing noise profile
+                if len(noise_frames) < 50:
+                    noise_frames.append(block_np)
 
             loud = level > threshold
 
@@ -464,6 +484,8 @@ def _wait_phrase_or_enter() -> bool:
                 # Discard ultra-short click/noise spikes (< 240 ms = 8 blocks)
                 if len(speech_frames) >= 8:
                     pcm = b"".join(speech_frames)
+                    # Apply spectral gating to reduce noise before STT
+                    pcm = spectral_gate(pcm)
                     audio_arr = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
                     try:
                         _log("Heard audio, thinking...")
@@ -504,7 +526,11 @@ def _wait_phrase_or_enter() -> bool:
 
 
 def _wait_energy_or_enter() -> bool:
-    """Wake on sustained loud audio or Enter. Returns False if mic unavailable."""
+    """Wake on sustained loud audio or Enter. Returns False if mic unavailable.
+    Enhanced with spectral noise threshold for better noise immunity."""
+    from .recorder import compute_spectral_threshold
+    import numpy as np
+
     mic = MicStream(WAKE_BLOCK_SAMPLES)
     if not mic.open():
         return False
@@ -519,7 +545,9 @@ def _wait_energy_or_enter() -> bool:
                 threshold = None
 
         noise = []
+        noise_frames = []  # For spectral threshold
         loud_run = 0
+        calibrated = False
         while True:
             block = mic.read()
             if block is None:
@@ -527,11 +555,20 @@ def _wait_energy_or_enter() -> bool:
             if _enter_pressed():
                 return True
             level = rms(block)
+            block_np = np.frombuffer(block[: len(block) - (len(block) % 2)], dtype=np.int16).astype(np.float64)
 
             if threshold is None:                       # calibrate first
                 noise.append(level)
+                noise_frames.append(block_np)
                 if len(noise) >= CALIBRATION_BLOCKS:
-                    threshold = max(compute_threshold(noise) * 2.0, 600.0)
+                    # Use spectral threshold for better noise immunity
+                    if len(noise_frames) >= 4:
+                        spectral_thresh = compute_spectral_threshold(noise_frames)
+                        rms_thresh = compute_threshold(noise)
+                        threshold = max(max(spectral_thresh, rms_thresh) * 2.0, 600.0)
+                    else:
+                        threshold = max(compute_threshold(noise) * 2.0, 600.0)
+                    calibrated = True
                 continue
 
             loud_run = loud_run + 1 if level > threshold else 0

@@ -376,6 +376,13 @@ def _handle_send_message(params: dict, lang: str, dry_run: bool) -> Tuple[bool, 
     return ok, msg
 
 
+def _handle_exit_app(params: dict, lang: str, dry_run: bool) -> Tuple[bool, str]:
+    msg = "مع السلامة!" if lang == "ar" else "Goodbye!"
+    if dry_run:
+        return True, (f"[تجربة] {msg}" if lang == "ar" else f"[DRY-RUN] {msg}")
+    return True, msg
+
+
 # ---------------------------------------------------------------------------
 # Dispatch Table
 # ---------------------------------------------------------------------------
@@ -394,6 +401,7 @@ DISPATCH_TABLE = {
     "play_media": _handle_play_media,
     "send_message": _handle_send_message,
     "shutdown": _handle_shutdown,
+    "exit_app": _handle_exit_app,
 }
 
 

@@ -1,10 +1,11 @@
 """
 Sound OS - Executor Action Implementations (v2 Enhanced)
-Safe command execution for Ubuntu (X11 / Xorg).
+Safe command execution for Ubuntu (X11 / Xorg / Wayland).
 Follows CONTRACT.md: No shell=True, safe argument lists, never raises exceptions.
 """
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -18,18 +19,55 @@ SAFE_FILES_DIR = Path.home() / "SoundOS_Files"
 BRIGHTNESS_STATE_FILE = Path("/tmp/.soundos_brightness")
 
 
-def check_internet_connection(timeout_sec: float = 0.2) -> bool:
+def _is_wayland() -> bool:
+    """Detect if we're running on Wayland."""
+    return os.environ.get("XDG_SESSION_TYPE", "").lower() == "wayland"
+
+
+def _get_wayland_compositor() -> str:
+    """Return the Wayland compositor name (gnome, kde, sway, hyprland, etc.)."""
+    desktop = os.environ.get("XDG_CURRENT_DESKTOP", "").lower()
+    session = os.environ.get("XDG_SESSION_DESKTOP", "").lower()
+
+    # GNOME
+    if "gnome" in desktop or "gnome" in session:
+        return "gnome"
+    # KDE Plasma
+    if "kde" in desktop or "kde" in session or "plasma" in desktop:
+        return "kde"
+    # Sway
+    if "sway" in desktop or "sway" in session:
+        return "sway"
+    # Hyprland
+    if "hyprland" in desktop or "hyprland" in session:
+        return "hyprland"
+    # wlroots-based (generic)
+    if "wlroots" in desktop:
+        return "wlroots"
+    # Fallback
+    return "unknown"
+
+
+def check_internet_connection(timeout_sec: float = 0.45) -> bool:
     """
-    Ultra-fast non-blocking internet connectivity check (DNS socket connect).
-    Takes <50ms, well below the 1-second limit in CONTRACT.md §7.
+    Fast parallel internet connectivity check (DNS/HTTPS socket connect).
+    Probes targets concurrently so total worst-case time <= timeout_sec.
     """
-    targets = [("1.1.1.1", 53), ("8.8.8.8", 53)]
-    for host, port in targets:
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    targets = [("1.1.1.1", 53), ("8.8.8.8", 53), ("1.1.1.1", 443)]
+
+    def _probe(host: str, port: int) -> bool:
         try:
             with socket.create_connection((host, port), timeout=timeout_sec):
                 return True
         except OSError:
-            continue
+            return False
+
+    with ThreadPoolExecutor(max_workers=len(targets)) as pool:
+        futs = [pool.submit(_probe, h, p) for h, p in targets]
+        for fut in as_completed(futs):
+            if fut.result():
+                return True
     return False
 
 
@@ -231,12 +269,13 @@ _process_lock = threading.Lock()
 
 
 def _try_focus_window(proc_name: str) -> bool:
-    """Try to bring a running window to focus using wmctrl or KDE KWin DBus."""
+    """Try to bring a running window to focus using wmctrl (X11), KDE KWin DBus (Wayland/X11),
+    or Wayland-native tools (gnome, sway, hyprland)."""
     if not proc_name:
         return False
 
-    # 1. wmctrl (X11)
-    if shutil.which("wmctrl"):
+    # 1. wmctrl (X11 only - will fail silently on Wayland)
+    if not _is_wayland() and shutil.which("wmctrl"):
         # -x matches the window CLASS (close to the process name, e.g. "Navigator.firefox"); plain -a matches the
         # window TITLE, which for most apps never contains the process name.
         for args in (["wmctrl", "-x", "-a", proc_name], ["wmctrl", "-a", proc_name]):
@@ -244,7 +283,7 @@ def _try_focus_window(proc_name: str) -> bool:
             if ok:
                 return True
 
-    # 2. KDE KWin DBus (Wayland & X11)
+    # 2. KDE KWin DBus (works on both Wayland & X11)
     if shutil.which("gdbus") and os.environ.get("XDG_CURRENT_DESKTOP") == "KDE":
         try:
             res = subprocess.run(
@@ -265,6 +304,51 @@ def _try_focus_window(proc_name: str) -> bool:
                         return True
         except Exception:
             pass
+
+    # 3. Wayland-native window focusing
+    if _is_wayland():
+        compositor = _get_wayland_compositor()
+
+        # GNOME Shell (uses gjs/gdbus to activate window)
+        if compositor == "gnome" and shutil.which("gdbus"):
+            try:
+                # GNOME: use gdbus to call org.gnome.Shell.ActivateWindow
+                # First, get window list via gdbus
+                res = subprocess.run(
+                    ["gdbus", "call", "--session", "--dest", "org.gnome.Shell",
+                     "--object-path", "/org/gnome/Shell", "--method", "org.gnome.Shell.Eval",
+                     f"global.get_window_actors().find(w => w.get_meta_window().get_wm_class().includes('{proc_name}'))?.get_meta_window().activate(global.get_current_time())"],
+                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=0.5
+                )
+                if res.returncode == 0:
+                    return True
+            except Exception:
+                pass
+
+        # Sway / Hyprland / wlroots - use swaymsg / hyprctl
+        if compositor in ("sway", "wlroots") and shutil.which("swaymsg"):
+            try:
+                # swaymsg: focus window by app_id or window title
+                ok, _ = _run_subcommand(["swaymsg", f'[app_id="{proc_name}"] focus'])
+                if ok:
+                    return True
+                # Also try by window title
+                ok, _ = _run_subcommand(["swaymsg", f'[title="{proc_name}"] focus'])
+                if ok:
+                    return True
+            except Exception:
+                pass
+
+        if compositor == "hyprland" and shutil.which("hyprctl"):
+            try:
+                # hyprctl: focus window by class
+                ok, _ = _run_subcommand(["hyprctl", "dispatch", "focuswindow", f"class:{proc_name}"])
+                if ok:
+                    return True
+            except Exception:
+                pass
+
+        # Generic wlr-foreign-toplevel-management (not widely available, skip)
 
     return False
 
@@ -321,6 +405,7 @@ def terminate_app(app_config: Dict[str, Any]) -> Tuple[bool, str]:
     Terminate application gracefully.
     Senior UX enhancement: Try wmctrl -c first (Graceful close on X11),
     falling back to pkill -x with candidate process names.
+    Wayland support: GNOME, KDE, Sway, Hyprland native window closing.
     Supports closing the active/current window or running app when process is 'current'.
     """
     global _last_launched_process
@@ -328,18 +413,24 @@ def terminate_app(app_config: Dict[str, Any]) -> Tuple[bool, str]:
     if not proc_name:
         return False, "No process name defined for this application."
 
+    is_wayland_session = _is_wayland()
+    compositor = _get_wayland_compositor() if is_wayland_session else "x11"
+
     # Generic close: user said "close app" / "اقفل تطبيق" / "اقفل النافذة"
     if proc_name == "current":
-        # 1. Close the active window. wmctrl asks the window manager to close it (graceful, the app can
+        # 1. Close the active window.
+        # X11: wmctrl asks the window manager to close it (graceful, the app can
         #    still show "save changes?"), so it goes first; xdotool and KDE DBus follow.
-        if shutil.which("wmctrl"):
+        if not is_wayland_session and shutil.which("wmctrl"):
             ok, _ = _run_subcommand(["wmctrl", "-c", ":ACTIVE:"])
             if ok:
                 return True, "Closed active window."
-        if shutil.which("xdotool"):
+        if not is_wayland_session and shutil.which("xdotool"):
             ok, _ = _run_subcommand(["xdotool", "getactivewindow", "windowclose"])
             if ok:
                 return True, "Closed active window."
+
+        # KDE KWin DBus (works on both Wayland & X11)
         if shutil.which("gdbus") and os.environ.get("XDG_CURRENT_DESKTOP") == "KDE":
             ok, _ = _run_subcommand([
                 "gdbus", "call", "--session", "--dest", "org.kde.kglobalaccel",
@@ -348,6 +439,40 @@ def terminate_app(app_config: Dict[str, Any]) -> Tuple[bool, str]:
             ])
             if ok:
                 return True, "Closed active window."
+
+        # Wayland-native active window closing
+        if is_wayland_session:
+            # GNOME Shell - close active window via DBus
+            if compositor == "gnome" and shutil.which("gdbus"):
+                try:
+                    res = subprocess.run(
+                        ["gdbus", "call", "--session", "--dest", "org.gnome.Shell",
+                         "--object-path", "/org/gnome/Shell", "--method", "org.gnome.Shell.Eval",
+                         "global.display.focus_window?.close()"],
+                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=0.5
+                    )
+                    if res.returncode == 0:
+                        return True, "Closed active window."
+                except Exception:
+                    pass
+
+            # Sway - close focused window
+            if compositor in ("sway", "wlroots") and shutil.which("swaymsg"):
+                try:
+                    ok, _ = _run_subcommand(["swaymsg", "[focused] kill"])
+                    if ok:
+                        return True, "Closed active window."
+                except Exception:
+                    pass
+
+            # Hyprland - close active window
+            if compositor == "hyprland" and shutil.which("hyprctl"):
+                try:
+                    ok, _ = _run_subcommand(["hyprctl", "dispatch", "closewindow", "active"])
+                    if ok:
+                        return True, "Closed active window."
+                except Exception:
+                    pass
 
         # 2. Try closing the most recently launched app
         with _process_lock:
@@ -381,13 +506,81 @@ def terminate_app(app_config: Dict[str, Any]) -> Tuple[bool, str]:
         return False, "No window or known app found to close."
 
     # 1. Try graceful window close if wmctrl is installed (X11)
-    if shutil.which("wmctrl"):
+    if not is_wayland_session and shutil.which("wmctrl"):
         ok, _ = _run_subcommand(["wmctrl", "-c", proc_name])
         if ok:
             with _process_lock:
                 if _last_launched_process == proc_name:
                     _last_launched_process = None
             return True, f"Gracefully closed {proc_name}."
+
+    # KDE KWin DBus for specific app (works on both Wayland & X11)
+    if shutil.which("gdbus") and os.environ.get("XDG_CURRENT_DESKTOP") == "KDE":
+        try:
+            res = subprocess.run(
+                ["gdbus", "call", "--session", "--dest", "org.kde.KWin",
+                 "--object-path", "/WindowsRunner", "--method", "org.kde.krunner1.Match", proc_name],
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=0.3
+            )
+            if res.returncode == 0 and res.stdout:
+                m = re.search(r"'(0_\{[^}]+\})'", res.stdout)
+                if m:
+                    match_id = m.group(1)
+                    run_res = subprocess.run(
+                        ["gdbus", "call", "--session", "--dest", "org.kde.KWin",
+                         "--object-path", "/WindowsRunner", "--method", "org.kde.krunner1.Run", match_id, ""],
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=0.3
+                    )
+                    if run_res.returncode == 0:
+                        with _process_lock:
+                            if _last_launched_process == proc_name:
+                                _last_launched_process = None
+                        return True, f"Gracefully closed {proc_name}."
+        except Exception:
+            pass
+
+    # Wayland-native window closing for specific app
+    if is_wayland_session:
+        # GNOME - close by app class
+        if compositor == "gnome" and shutil.which("gdbus"):
+            try:
+                res = subprocess.run(
+                    ["gdbus", "call", "--session", "--dest", "org.gnome.Shell",
+                     "--object-path", "/org/gnome/Shell", "--method", "org.gnome.Shell.Eval",
+                     f"global.get_window_actors().forEach(w => {{ if (w.get_meta_window().get_wm_class().includes('{proc_name}')) w.get_meta_window().close(); }})"],
+                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=0.5
+                )
+                if res.returncode == 0:
+                    with _process_lock:
+                        if _last_launched_process == proc_name:
+                            _last_launched_process = None
+                    return True, f"Gracefully closed {proc_name}."
+            except Exception:
+                pass
+
+        # Sway - close by app_id
+        if compositor in ("sway", "wlroots") and shutil.which("swaymsg"):
+            try:
+                ok, _ = _run_subcommand(["swaymsg", f'[app_id="{proc_name}"] kill'])
+                if ok:
+                    with _process_lock:
+                        if _last_launched_process == proc_name:
+                            _last_launched_process = None
+                    return True, f"Gracefully closed {proc_name}."
+            except Exception:
+                pass
+
+        # Hyprland - close by class
+        if compositor == "hyprland" and shutil.which("hyprctl"):
+            try:
+                ok, _ = _run_subcommand(["hyprctl", "dispatch", "closewindow", f"class:{proc_name}"])
+                if ok:
+                    with _process_lock:
+                        if _last_launched_process == proc_name:
+                            _last_launched_process = None
+                    return True, f"Gracefully closed {proc_name}."
+            except Exception:
+                pass
 
     # 2. Standard pkill termination with fallbacks
     if not shutil.which("pkill"):

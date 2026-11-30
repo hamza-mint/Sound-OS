@@ -32,6 +32,7 @@ import tempfile
 import threading
 import time
 import wave
+from collections import OrderedDict
 
 from .dave_strings import normalize_lang, resolve_lang
 
@@ -55,9 +56,9 @@ SETTINGS = dict(
     smooth=2,          # softens the hiss
     wobble=0.15,       # volume flutter (0 = off)
     wobble_hz=9.0,
-    pause=0.3,         # seconds of silence after each sentence
-    lead=0.6,          # seconds of silence before the voice starts
-    tail=0.35,         # seconds of silence after the last word: the sound card can clip the very end
+    pause=0.2,         # seconds of silence after each sentence
+    lead=0.15,         # seconds of silence before the voice starts (fast response)
+    tail=0.15,         # seconds of silence after the last word: prevents end clipping
 )
 HOP = 0.02             # the mouth level is measured every 20 ms
 BUBBLE = True          # also show what he says in his speech bubble
@@ -78,6 +79,13 @@ _listeners = []        # extra functions that want the mouth level, e.g. a demo
 _warned = set()
 _warm_lock = threading.Lock()   # warm-up phrases are made one at a time
 _last_level = [-1.0, 0.0]     # last mouth level sent, and when
+
+# =====================================================================
+#  In-memory TTS waveform cache (bypasses disk I/O for frequent phrases)
+# =====================================================================
+_MAX_IN_MEMORY_CACHE = 64          # max cached waveforms (LRU)
+_IN_MEMORY_AUDIO_CACHE = OrderedDict()   # key -> (samples, rate)
+_IN_MEMORY_CACHE_LOCK = threading.Lock()
 
 
 def _warn(key, message):
@@ -174,13 +182,37 @@ def has_arabic_voice() -> bool:
 # =====================================================================
 #  Making the speech
 # =====================================================================
+def _synth_in_memory(sentence, model):
+    """Synthesize one sentence directly in RAM using loaded PiperVoice -> (float32 samples, rate) or None."""
+    voice = get_piper_voice(model)
+    if voice is None:
+        return None
+    try:
+        try:
+            from piper.config import SynthesisConfig
+            cfg = SynthesisConfig(length_scale=0.9)
+            chunks = voice.synthesize(sentence, syn_config=cfg)
+        except Exception:
+            chunks = voice.synthesize(sentence)
+        parts = [np.frombuffer(c.audio_int16_bytes, dtype=np.int16) for c in chunks]
+        if not parts:
+            return None
+        rate = int(getattr(getattr(voice, "config", None), "sample_rate", 22050) or 22050)
+        return np.concatenate(parts).astype(np.float32), rate
+    except Exception:
+        return None
+
+
 def _synth_sentence(sentence, model, out_path):
     """Ask Piper to speak one sentence into a WAV file (in-memory first, CLI fallback)."""
     voice = get_piper_voice(model)
     if voice is not None:
         try:
             with wave.open(out_path, "wb") as wav_file:
-                voice.synthesize(sentence, wav_file)
+                if hasattr(voice, "synthesize_wav"):
+                    voice.synthesize_wav(sentence, wav_file)
+                else:
+                    voice.synthesize(sentence, wav_file)
             return
         except Exception:
             pass
@@ -318,6 +350,32 @@ def _render_silma(text, lang, gen):
         return path, samples, rate
 
 
+def _in_memory_cache_get(key):
+    """Get waveform from in-memory LRU cache. Returns (samples, rate) or None."""
+    with _IN_MEMORY_CACHE_LOCK:
+        if key in _IN_MEMORY_AUDIO_CACHE:
+            # Move to end (most recently used)
+            value = _IN_MEMORY_AUDIO_CACHE.pop(key)
+            _IN_MEMORY_AUDIO_CACHE[key] = value
+            return value
+    return None
+
+
+def _in_memory_cache_put(key, samples, rate):
+    """Put waveform into in-memory LRU cache."""
+    with _IN_MEMORY_CACHE_LOCK:
+        if key in _IN_MEMORY_AUDIO_CACHE:
+            _IN_MEMORY_AUDIO_CACHE.pop(key)
+        elif len(_IN_MEMORY_AUDIO_CACHE) >= _MAX_IN_MEMORY_CACHE:
+            _IN_MEMORY_AUDIO_CACHE.popitem(last=False)  # Remove least recently used
+        _IN_MEMORY_AUDIO_CACHE[key] = (samples, rate)
+
+
+def _render_cache_key(text, voice_name, settings):
+    """Generate cache key for in-memory cache (same as disk cache)."""
+    return hashlib.sha1(f"{voice_name}|{sorted(settings.items())}|{text}".encode("utf-8")).hexdigest()
+
+
 def render(text, lang="en", gen=None):
     """Dave saying `text`: returns (path of a WAV file, samples, sample rate), or None.
 
@@ -335,12 +393,25 @@ def render(text, lang="en", gen=None):
         _warn("lang-" + str(lang), f"No voice for language '{lang}' yet.")
         return None
     settings = _settings(lang)
+
+    # Try in-memory cache first (fastest - bypasses disk I/O)
+    cache_key = _render_cache_key(text, voice_name, settings)
+    cached = _in_memory_cache_get(cache_key)
+    if cached is not None:
+        return None, cached[0], cached[1]  # path=None signals in-memory hit
+
     path = _cache_path(text, voice_name, settings)
     with _key_lock(path):                       # the same phrase is only ever made once at a time
         if os.path.isfile(path):
             x, rate = _read_wav(path)
+            # Populate in-memory cache on disk cache hit
+            _in_memory_cache_put(cache_key, x.astype(np.int16), rate)
             return path, x.astype(np.int16), rate
-        return _make(text, voice_name, path, settings)
+        made = _make(text, voice_name, path, settings)
+        if made is not None:
+            # Populate in-memory cache on new synthesis
+            _in_memory_cache_put(cache_key, made[1], made[2])
+        return made
 
 
 def _make(text, voice_name, path, settings):
@@ -352,14 +423,24 @@ def _make(text, voice_name, path, settings):
               "repo, or set SOUNDOS_VOICE_DIR.")
         return None
     pieces, rate = [], None
-    with tempfile.TemporaryDirectory() as tmp:
+    tmp_dir = None
+    try:
         for i, sentence in enumerate(split_sentences(text)):
-            raw = os.path.join(tmp, f"s{i}.wav")
-            _synth_sentence(sentence, model, raw)
-            x, rate = _read_wav(raw)
+            mem = _synth_in_memory(sentence, model)
+            if mem is not None:
+                x, rate = mem
+            else:
+                if tmp_dir is None:
+                    tmp_dir = tempfile.TemporaryDirectory()
+                raw = os.path.join(tmp_dir.name, f"s{i}.wav")
+                _synth_sentence(sentence, model, raw)
+                x, rate = _read_wav(raw)
             if pieces:
                 pieces.append(np.zeros(int(rate * settings["pause"]), dtype=np.int16))
             pieces.append(_dave_sound(x, rate, settings))
+    finally:
+        if tmp_dir is not None:
+            tmp_dir.cleanup()
     if rate is None:
         return None
     pieces.insert(0, np.zeros(int(rate * settings["lead"]), dtype=np.int16))
@@ -482,6 +563,40 @@ def _play(samples_path, samples, rate, gen, text=""):
         _mouth(0.0)
 
 
+def preload_common_phrases() -> None:
+    """Pre-warm in-memory cache with frequent bilingual phrases for instant playback.
+    Called during startup to eliminate first-use latency for common responses."""
+    if np is None:
+        return
+
+    # Essential bilingual phrases that should be instant
+    phrases = {
+        "en": [
+            "Yes?",
+            "Done.",
+            "Cancelled.",
+            "Failed.",
+            "Sorry, I did not understand that.",
+            "Goodbye!",
+        ],
+        "ar": [
+            "نعم؟",
+            "تم.",
+            "تم الإلغاء.",
+            "فشل.",
+            "مفهمتش.",
+            "مع السلامة!",
+        ],
+    }
+
+    for lang, texts in phrases.items():
+        for text in texts:
+            try:
+                warm(text, lang)
+            except Exception:
+                pass
+
+
 def _run_worker():
     global _pending
     while True:
@@ -553,11 +668,15 @@ def speak(text, lang=None, patience=None) -> bool:
 
 
 def preload_arabic() -> None:
-    """Start loading SILMA in the background NOW (without speaking), so the first Arabic reply
-    does not have to wait for the model. Safe to call many times; never raises."""
+    """Start loading the Arabic voice (SILMA or Piper ar_JO) in the background NOW."""
     try:
-        if SILMA and np is not None:
-            threading.Thread(target=_silma_client, daemon=True).start()
+        if np is None:
+            return
+        if SILMA and _silma_client() is not None:
+            return
+        ar_voice = VOICES.get("ar")
+        if ar_voice:
+            threading.Thread(target=lambda: get_piper_voice(find_voice(ar_voice)), daemon=True).start()
     except Exception:
         pass
 
