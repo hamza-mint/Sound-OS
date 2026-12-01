@@ -4,30 +4,131 @@
 
 ---
 
-## 🚀 Quick Start (3 Steps)
+## 🗺️ How Sound OS Works (Project Map)
 
-### 1. Install (One Command)
+When you speak a command, it flows through 6 simple stages:
+
+```text
+🎙️ Microphone  ──▶  🔔 Wake Word ("Hey Dave" / "ديف")
+                         │
+                         ▼
+🗣️ Speech-to-Text (Whisper, offline)  ──▶  🧠 Intent Parser (Rules + Optional AI)
+                                                   │
+                                                   ▼
+🤖 Dave UI & Voice Reply  ◀──  ⚡ Executor  ◀──  🛡️ Safety Check
+```
+
+**Folder Map:**
+```text
+Sound-OS/
+├── audio/            # Listens to your mic & detects "Hey Dave"
+├── stt/              # Converts speech to text offline (faster-whisper)
+├── intent_parser/    # Understands Arabic/English commands (+ optional LLM)
+├── safety/           # Blocks unknown apps & asks confirmation for shutdown/delete
+├── executor/         # Runs the Linux action (open/close apps, volume, files, search)
+├── ui_tts/           # Dave's desktop character + English & Arabic voice replies
+├── install.sh        # One-command installer
+└── main.py           # Main app entry point
+```
+
+---
+
+## 🚀 Installation & Running (3 Simple Steps)
+
+### Step 1: Install Everything (One Command)
 Open your terminal and run:
 ```bash
 git clone https://github.com/hamza-mint/Sound-OS.git
 cd Sound-OS
 ./install.sh
 ```
-This automatically installs everything you need: system tools, Python packages, and both **English & Arabic** voices.  
-*(During setup, it will ask if you also want to install **Ollama** for offline AI fallback — you can say `n` and still use Sound OS normally.)*
+This installs all system tools, Python packages, English & Arabic voices, and creates your `.env` settings file automatically.  
+*(It will ask if you want to install **Ollama** for offline AI — press `n` if you want to skip it for now.)*
 
-### 2. Start Sound OS
+### Step 2: Start Sound OS
 ```bash
 source .venv/bin/activate
 python main.py
 ```
 
-### 3. Talk to Dave!
-Say **"Hey Dave"** or **"ديف"** (or press **Enter**), wait for Dave to answer **"Yes?"**, then say any command:
-* **Arabic:** *"افتح المتصفح"* • *"علي الصوت"* • *"وطي الإضاءة"* • *"شغل موسيقى"* • *"سلام"* (to close)
-* **English:** *"Open terminal"* • *"Turn up the volume"* • *"Open downloads"* • *"Search for python"* • *"Goodbye"* (to close)
+### Step 3: Talk to Dave
+Say **"Hey Dave"** or **"ديف"** (or press **Enter**), wait for **"Yes?"**, then say any command:
+* **Arabic:** *"افتح المتصفح"* • *"علي الصوت"* • *"وطي الإضاءة"* • *"شغل موسيقى"* • *"سلام"* *(closes Sound OS)*
+* **English:** *"Open terminal"* • *"Turn up the volume"* • *"Open downloads"* • *"Search for python"* • *"Goodbye"* *(closes Sound OS)*
 
-> **Tip:** Right-click Dave's icon in the **system tray** to hide the terminal, auto-start in the background, or quit anytime.
+> **Tip:** Right-click Dave's icon in the **system tray** to hide the terminal, enable auto-start, or quit.
+
+---
+
+## 🧠 How to Connect a Local LLM or Free API Key (Step-by-Step)
+
+Sound OS already understands commands **instantly (< 2 ms)** using built-in rules — you do **not** need an AI model for normal commands.  
+Adding an LLM is **optional**: it only helps when you say an unusual phrasing the rules don't recognize.
+
+All AI settings live in a file called **`.env`** inside the `Sound-OS` folder.  
+*(If you don't see `.env`, create it by running: `cp .env.example .env`)*
+
+Pick **one** of the 3 options below:
+
+### Option A: No AI (Built-in Rules Only — Fastest)
+Best if you want zero extra downloads and instant responses.
+Open `.env` and set:
+```env
+SOUNDOS_LLM=0
+```
+
+### Option B: Local LLM with Ollama (100% Offline & Private)
+Best if you have **8+ GB RAM** and want everything to stay offline on your PC.
+
+1. **Install Ollama** (one time):
+   ```bash
+   curl -fsSL https://ollama.com/install.sh | sh
+   ```
+2. **Download the model** (~3 GB, one time):
+   ```bash
+   ollama pull qwen3.5:4b
+   ```
+3. **Put these lines in `.env`:**
+   ```env
+   SOUNDOS_LLM=1
+   OLLAMA_URL=http://localhost:11434
+   SOUNDOS_MODEL=qwen3.5:4b
+   ```
+4. **Run `python main.py`** — Sound OS will start Ollama automatically if it isn't running.
+
+### Option C: Free Cloud API Key (Fastest AI on Any Laptop)
+Best for **low-RAM laptops** (< 0.5 s AI response, no 3 GB download).  
+Only the **short text** of an unrecognized command is sent (never your voice/audio), and the AI can **never** run dangerous commands (`shutdown`, `delete_file`).
+
+1. **Get a free API key** from any OpenAI-compatible provider:
+   * **Groq (Recommended — very fast):** [console.groq.com](https://console.groq.com)
+   * **Google Gemini:** [aistudio.google.com](https://aistudio.google.com)
+   * **OpenRouter:** [openrouter.ai](https://openrouter.ai)
+2. **Open `.env`** in the `Sound-OS` folder (`nano .env` or any text editor).
+3. **Paste the lines for your chosen provider** (replace `YOUR_KEY` with your actual key):
+
+   * **Using Groq:**
+     ```env
+     SOUNDOS_LLM=1
+     SOUNDOS_LLM_API_URL=https://api.groq.com/openai/v1
+     SOUNDOS_LLM_API_KEY=YOUR_KEY
+     SOUNDOS_MODEL=llama-3.1-8b-instant
+     ```
+   * **Using Google Gemini:**
+     ```env
+     SOUNDOS_LLM=1
+     SOUNDOS_LLM_API_URL=https://generativelanguage.googleapis.com/v1beta/openai
+     SOUNDOS_LLM_API_KEY=YOUR_KEY
+     SOUNDOS_MODEL=gemini-2.5-flash
+     ```
+   * **Using OpenRouter:**
+     ```env
+     SOUNDOS_LLM=1
+     SOUNDOS_LLM_API_URL=https://openrouter.ai/api/v1
+     SOUNDOS_LLM_API_KEY=YOUR_KEY
+     SOUNDOS_MODEL=meta-llama/llama-3.1-8b-instruct:free
+     ```
+4. **Save `.env` and run `python main.py`** — whenever the AI is thinking, Dave shows a small glowing spark icon!
 
 ---
 
@@ -47,58 +148,9 @@ Say **"Hey Dave"** or **"ديف"** (or press **Enter**), wait for Dave to answer
 
 ---
 
-## 🧠 Optional: Local LLM or Free Cloud API
+## 🔧 Quick Checks & Troubleshooting
 
-Sound OS understands commands **instantly (< 2 ms)** using built-in rules — **no AI key or heavy model is required**.  
-If you want an extra AI helper for unusual phrasing, pick one option in your `.env` file:
-
-### Option 1: Rules Only (Fastest, 100% Offline)
-```env
-SOUNDOS_LLM=0
-```
-
-### Option 2: Local LLM via Ollama (100% Offline & Private)
-Best if you have 8+ GB RAM and want everything running locally on your machine:
-```bash
-curl -fsSL https://ollama.com/install.sh | sh
-ollama pull qwen3.5:4b
-```
-```env
-SOUNDOS_LLM=1
-OLLAMA_URL=http://localhost:11434
-SOUNDOS_MODEL=qwen3.5:4b
-```
-
-### Option 3: Free Cloud API (Fastest AI Fallback on Any PC)
-Best for laptops with less RAM (< 0.5 s response). Only the **short text** of an unrecognized phrase is sent (never audio), and dangerous commands (`shutdown`, `delete_file`) are **never** allowed from the AI.
-
-* **Groq (Free Tier):**
-  ```env
-  SOUNDOS_LLM=1
-  SOUNDOS_LLM_API_URL=https://api.groq.com/openai/v1
-  SOUNDOS_LLM_API_KEY=gsk_your_free_key
-  SOUNDOS_MODEL=llama-3.1-8b-instant
-  ```
-* **Google Gemini (Free Tier):**
-  ```env
-  SOUNDOS_LLM=1
-  SOUNDOS_LLM_API_URL=https://generativelanguage.googleapis.com/v1beta/openai
-  SOUNDOS_LLM_API_KEY=AIza_your_free_key
-  SOUNDOS_MODEL=gemini-2.5-flash
-  ```
-* **OpenRouter (Free Models):**
-  ```env
-  SOUNDOS_LLM=1
-  SOUNDOS_LLM_API_URL=https://openrouter.ai/api/v1
-  SOUNDOS_LLM_API_KEY=sk-or-your_free_key
-  SOUNDOS_MODEL=meta-llama/llama-3.1-8b-instruct:free
-  ```
-
----
-
-## 🔧 Troubleshooting & Quick Checks
-
-If your microphone or audio isn't working as expected, run:
+If your mic or audio isn't working properly, run:
 ```bash
 python scripts/doctor.py   # Checks system tools, voices, and setup
 python check_mic.py        # Tests your microphone input
@@ -153,25 +205,9 @@ python main.py --no-ui                            # Headless mode (no Dave windo
 | `SOUNDOS_MIC_DEVICE` | empty (auto) | Force specific mic device index/name |
 | `SOUNDOS_FILES_DIR` | `~` | Folder where `create_file` saves files |
 
-### Automated Testing (927+ tests)
+### Automated Testing (927 tests)
 ```bash
 pytest -q
-```
-
-### Repository Structure
-```text
-Sound-OS/
-├── audio/            # Mic capture & wake-word detection (Abram)
-├── stt/              # Offline faster-whisper STT (Mahmoud)
-├── intent_parser/    # Normalization, compound rules, fuzzy & LLM fallback (Kero)
-├── safety/           # Allowlists, sandboxing, confirmation & cooldowns (Antonius)
-├── executor/         # Linux OS actions & dry-run (Yassin)
-├── ui_tts/           # Dave GUI, system tray & bilingual Piper TTS (Youssef)
-├── scripts/          # doctor.py, manage_service.sh, benchmarks
-├── tests/            # Automated unit & integration tests (Kareem)
-├── install.sh        # One-command installer
-├── main.py           # Main pipeline entry point
-└── CONTRACT.md       # Module interface contract
 ```
 
 </details>
