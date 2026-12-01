@@ -226,8 +226,24 @@ def _tags():
         return None
 
 
+def _api_config():
+    """Return (api_url, api_key, model) when an OpenAI-compatible cloud API is configured, else None."""
+    api_url = os.getenv("SOUNDOS_LLM_API_URL", "").strip().rstrip("/")
+    if not api_url:
+        return None
+    if not api_url.endswith("/chat/completions"):
+        api_url = api_url + "/chat/completions"
+    api_key = os.getenv("SOUNDOS_LLM_API_KEY", "").strip()
+    model = os.getenv("SOUNDOS_MODEL") or os.getenv("OLLAMA_MODEL") or "llama-3.1-8b-instant"
+    return api_url, api_key, model
+
+
 def status():
-    """(ok, message) - is Ollama reachable and is MODEL pulled? Used for a clear message at start-up."""
+    """(ok, message) - is the cloud API configured or Ollama reachable with MODEL pulled?"""
+    api = _api_config()
+    if api:
+        _, _, model = api
+        return True, f"Cloud API configured (model: {model})"
     names = _tags()
     if names is None:
         return False, f"Ollama is not reachable at {_base()} (start it with: ollama serve)"
@@ -243,9 +259,10 @@ def _stop_started():
 
 
 def ensure_running(wait=25):
-    """status(), but if Ollama is not running on THIS computer, start `ollama serve` first (and stop it at exit).
-    Never pulls a model (3 GB download): a missing model is only reported."""
+    """status(), but if Ollama is running locally and stopped, start `ollama serve` first."""
     global _started
+    if _api_config():
+        return status()
     ok, msg = status()
     if ok or _tags() is not None:
         return ok, msg
@@ -299,7 +316,31 @@ def _cache_put(key, val):
         _CACHE.popitem(last=False)
 
 
+def _call_openai_api(api_url: str, api_key: str, model: str, prompt_text: str, timeout: float) -> dict:
+    """Call any OpenAI-compatible /chat/completions endpoint (Groq, Gemini, OpenRouter, etc.)."""
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    body = json.dumps({
+        "model": model,
+        "messages": [{"role": "user", "content": prompt_text}],
+        "temperature": 0,
+        "max_tokens": 64,
+        "response_format": {"type": "json_object"},
+    }).encode()
+    req = urllib.request.Request(api_url, body, headers)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        data = json.loads(r.read())
+        content = data["choices"][0]["message"]["content"].strip()
+        if content.startswith("```"):
+            content = content.strip("`").removeprefix("json").strip()
+        return json.loads(content)
+
+
 def _call_ollama(prompt_text: str, timeout: float) -> dict:
+    api = _api_config()
+    if api:
+        return _call_openai_api(*api, prompt_text, timeout)
     body = json.dumps({
         "model": MODEL, "prompt": prompt_text,
         "stream": False, "format": "json",

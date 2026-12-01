@@ -39,3 +39,35 @@ def test_ask_llm_ex_caches_responses(monkeypatch):
     assert r1 == ("ok", ("volume_up", {}))
     assert r2 == ("ok", ("volume_up", {}))
     assert calls == 1
+
+
+def test_cloud_api_config_and_call(monkeypatch):
+    import io
+    import json
+    import urllib.request
+
+    monkeypatch.setenv("SOUNDOS_LLM_API_URL", "https://api.groq.com/openai/v1")
+    monkeypatch.setenv("SOUNDOS_LLM_API_KEY", "test_key_123")
+    monkeypatch.setenv("SOUNDOS_MODEL", "llama-3.1-8b-instant")
+
+    ok, msg = llm_fallback.status()
+    assert ok is True
+    assert "Cloud API" in msg
+
+    class FakeResp(io.BytesIO):
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+
+    def fake_urlopen(req, timeout=20):
+        assert req.full_url == "https://api.groq.com/openai/v1/chat/completions"
+        assert req.get_header("Authorization") == "Bearer test_key_123"
+        payload = json.dumps({
+            "choices": [{"message": {"content": '{"intent": "open_app", "params": {"app": "firefox"}}'}}]
+        }).encode()
+        return FakeResp(payload)
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    out = llm_fallback._call_ollama("test prompt", timeout=5)
+    assert out == {"intent": "open_app", "params": {"app": "firefox"}}

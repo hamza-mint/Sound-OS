@@ -1,322 +1,177 @@
 # Sound OS 🎙️💻
 
-> **A fully local, offline-capable, privacy-first voice control operating layer for Linux (X11 & Wayland), optimized for Egyptian Arabic and English commands.**
+> **Control your Linux PC with your voice — in Egyptian Arabic or English. Fast, private, and works offline.**
 
 ---
 
-```
-                       ┌─────────────────────────┐
-                       │   Microphone / Audio    │
-                       └────────────┬────────────┘
-                                    │ (Continuous Stream VAD)
-                       ┌────────────▼────────────┐
-                       │ Wake Word: "Hey Dave" / │
-                       │         "Dave"          │
-                       └────────────┬────────────┘
-                                    │
-                       ┌────────────▼────────────┐
-                       │  STT: faster-whisper    │
-                       │   (Local & Primed)      │
-                       └────────────┬────────────┘
-                                    │
-                       ┌────────────▼────────────┐
-                       │      Intent Parser      │
-                       │ (Compound + Fuzzy NLP)  │
-                       └────────────┬────────────┘
-                                    │
-                       ┌────────────▼────────────┐
-                       │      Safety Layer       │
-                       │ (Allowlist & Cooldowns) │
-                       └────────────┬────────────┘
-                                    │
-                       ┌────────────▼────────────┐
-                       │        Executor         │
-                       │  (Apps, Media, System)  │
-                       └────────────┬────────────┘
-                                    │
-                       ┌────────────▼────────────┐
-                       │    Dave UI & TTS Voice  │
-                       │ (Animated + Bilingual)  │
-                       └─────────────────────────┘
-```
+## 🚀 Quick Start (3 Steps)
 
----
-
-## ✨ Key Features
-
-* **100% Offline & Private:** All audio transcription runs locally on-device using `faster-whisper`. No voice recordings or telemetry ever leave your machine.
-* **Bilingual Support (Egyptian Arabic & English):** Understands colloquial Egyptian Arabic verbs, suffixes, and phrasing (`افتحلي`, `اقفلي`, `عليلي الصوت`, `خفف الصوت`, `شغلي`, `ابعت رسالة`, `اقفل تطبيق`, etc.) alongside natural English commands.
-* **Ultra-Fast Wake Word Response:** Features continuous streaming Voice Activity Detection (VAD) with zero clip boundary drops and instant in-memory processing.
-* **Compound Multi-Action Commands:** Parse and execute multiple chained commands in a single utterance (e.g., *"Open the browser, turn up volume, and open calculator"*).
-* **Fuzzy Typo-Tolerance:** Gracefully recovers from minor speech-to-text spelling discrepancies and acoustic variations without requiring heavy external models.
-* **Strict Safety Guardrails:** Blocks unauthorized actions, protects destructive commands (`shutdown`, `delete_file`), enforces confirmation dialogs, and activates security cooldowns.
-* **Flexible UI with Hidden / Headless Background Modes:** Features Dave, an animated expressive voice assistant GUI, while offering complete headless operation and systemd background service integration.
-
----
-
-## 🚀 Installation & Quick Start
-
-### 1. Clone Repository & Setup Virtual Environment
+### 1. Install (One Command)
+Open your terminal and run:
 ```bash
 git clone https://github.com/hamza-mint/Sound-OS.git
 cd Sound-OS
+./install.sh
+```
+This automatically installs everything you need: system tools, Python packages, and both **English & Arabic** voices.  
+*(During setup, it will ask if you also want to install **Ollama** for offline AI fallback — you can say `n` and still use Sound OS normally.)*
 
-# Create and activate virtual environment (Python 3.10+)
-python3 -m venv .venv
+### 2. Start Sound OS
+```bash
 source .venv/bin/activate
-
-# Install Python dependencies
-pip install -r requirements.txt
-```
-> Optional: `pip install openwakeword` enables the wake-word *model*. It is **not** in `requirements.txt`; without it Sound OS listens for the phrase "Hey Dave" through STT (or Enter).
-
-### 2. Install System Dependencies
-* **On Fedora / RHEL:**
-  ```bash
-  sudo dnf install portaudio alsa-utils espeak-ng xdotool wmctrl
-  ```
-* **On Ubuntu / Debian / Linux Mint / Pop!_OS:**
-  ```bash
-  sudo apt update
-  sudo apt install libportaudio2 alsa-utils espeak-ng xdotool wmctrl python3-tk
-  ```
-
----
-
-## 🔍 Diagnostics & Microphone Verification
-
-Before launching the pipeline, run the built-in diagnostic tools to verify system prerequisites and test microphone input:
-
-```bash
-# Verify system tools, audio libraries, and model dependencies:
-python scripts/doctor.py
-
-# Auto-detect and test laptop microphone input:
-python check_mic.py
-```
-> [!TIP]
-> `check_mic.py` automatically detects Realtek, Intel, AMD, and USB microphones, adapting hardware sample rates (such as 48 kHz or 44.1 kHz stereo) to clean 16 kHz mono on-the-fly.
-
----
-
-## 🎮 How to Run
-
-### 1. Interactive Live Voice Mode (With Animated Dave UI)
-```bash
 python main.py
 ```
-* Say **"Hey Dave"** or **"ديف"** (or press **Enter** to trigger listening).
-* Speak your command in Arabic or English:
-  * Arabic: *"افتح المتصفح"*, *"علي الصوت"*, *"افتح الآلة الحاسبة"*, *"اقفل التطبيق"*
-  * English: *"Open terminal"*, *"Turn up volume"*, *"Open files"*, *"Close app"*
-  * Compound: *"افتح المتصفح وعلي الصوت واقفل الحاسبة"*
 
-### 2. Direct Text Simulation Mode (No Microphone Needed)
-Useful for rapid development, testing, and CI pipelines:
-```bash
-python main.py --text "افتح المتصفح وعلي الصوت"
-python main.py --text "Open terminal and turn up volume"
-python main.py --text "اقفل تطبيق المتصفح"
-```
+### 3. Talk to Dave!
+Say **"Hey Dave"** or **"ديف"** (or press **Enter**), wait for Dave to answer **"Yes?"**, then say any command:
+* **Arabic:** *"افتح المتصفح"* • *"علي الصوت"* • *"وطي الإضاءة"* • *"شغل موسيقى"* • *"سلام"* (to close)
+* **English:** *"Open terminal"* • *"Turn up the volume"* • *"Open downloads"* • *"Search for python"* • *"Goodbye"* (to close)
 
-### 3. WAV Audio File Mode
-```bash
-python main.py --wav stt/ar_open.wav
-```
-
-### 4. Local LLM fallback ("Plan B") - on by default in `main.py`
-The rules understand almost everything instantly. A **local** LLM (via [Ollama](https://ollama.com), offline) is only a safety net:
-* it double-checks a rule hit that needed a shaky typo repair (similarity below `SOUNDOS_LLM_THRESHOLD`), and
-* it tries sentences the rules did not understand **if they contain a command-like word** (so chatter never wakes it).
-
-It can never produce `shutdown` or `delete_file`, and every answer passes the same allowlist and Safety checks as a rule hit.
-
-```bash
-curl -fsSL https://ollama.com/install.sh | sh     # one time
-ollama pull qwen3.5:4b                            # one time (about 3 GB; the project never downloads it by itself)
-python main.py                                    # starts `ollama serve` itself if needed
-```
-* Status is shown in the terminal and on Dave's screen: `starting` / `ready` / `thinking` / `down` / `off`.
-* An LLM answer takes about **7-15 s** on a CPU-only laptop (measured on a Ryzen 7 with `qwen3.5:4b`); rules answer instantly.
-* Turn it off with `SOUNDOS_LLM=0`. If Ollama or the model is missing the project keeps working with rules only.
-* Try it without a microphone: `python scripts/try_llm.py "ضاعف مستوى الصوت"`. Measure it: `python scripts/eval_llm.py`.
+> **Tip:** Right-click Dave's icon in the **system tray** to hide the terminal, auto-start in the background, or quit anytime.
 
 ---
 
-## 🕶️ Running in Background & Hidden Modes
+## 🗣️ What Can You Say?
 
-If you want Sound OS to **run silently in the background and listen for voice commands without keeping a window on screen**, multiple methods are supported:
+| Category | Arabic Examples | English Examples |
+|---|---|---|
+| **Open / Close Apps** | `افتح المتصفح` • `افتح كروم` • `افتح الحاسبة` • `اقفل المتصفح` • `اقفل التطبيق` | `open browser` • `open chrome` • `open terminal` • `close firefox` • `close app` |
+| **Volume & Media** | `علي الصوت` • `وطي الصوت` • `اكتم الصوت` • `شغل موسيقى` | `turn up volume` • `lower volume` • `mute` • `play music` |
+| **Brightness** | `اعلي السطوع` • `قلل الإضاءة` | `brightness up` • `dim screen` |
+| **Folders & Files** | `افتح التنزيلات` • `اعمل ملف notes.txt` • `اعمل شيت اكسل` • `امسح ملف notes.txt` | `open downloads` • `create file notes.txt` • `create python file test` • `delete file notes.txt` |
+| **Web & Email** | `دور على الطقس` • `افتح يوتيوب` • `ابعت رسالة لأحمد` | `search for linux` • `open youtube` • `send a message` |
+| **Power & Exit** | `اقفل الجهاز` *(asks confirmation)* • `سلام` / `مع السلامة` *(closes Sound OS)* | `shut down` *(asks confirmation)* • `goodbye` *(closes Sound OS)* |
+| **Multiple Commands** | `افتح المتصفح وعلي الصوت` | `open terminal and turn up volume` |
 
-### Method 1: Single-Click Window Hide (Minimal GUI)
-* Start the application normally: `python main.py`.
-* When the Dave animated window appears, click the close button **(X)** with your mouse.
-* **Result:** The graphical window disappears completely, while Sound OS **remains active in the background**, listening for the wake word and executing commands.
+> **Safety First:** Dangerous commands (`shutdown`, `delete_file`) always ask **"Are you sure?"** before running, and `delete_file` only removes files created by Sound OS or inside `~/SoundOS_Files/`.
 
-### Method 2: Headless Command-Line Flag (`--no-ui`)
-Launch directly from the terminal without creating any GUI window:
-```bash
-# Using command-line argument:
-python main.py --no-ui
+---
 
-# Or using environment variable:
-SOUNDOS_NO_UI=1 python main.py
+## 🧠 Optional: Local LLM or Free Cloud API
+
+Sound OS understands commands **instantly (< 2 ms)** using built-in rules — **no AI key or heavy model is required**.  
+If you want an extra AI helper for unusual phrasing, pick one option in your `.env` file:
+
+### Option 1: Rules Only (Fastest, 100% Offline)
+```env
+SOUNDOS_LLM=0
 ```
 
-### Method 3: Permanent Background Service (Systemd User Service) ⭐
-> **Session type:** the unit file sets `DISPLAY=:0`, so it is written for an **X11** session. Under Wayland a user service does not
-> see your session's `WAYLAND_DISPLAY`/`DISPLAY` by itself: run `systemctl --user import-environment DISPLAY WAYLAND_DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP`
-> from your desktop session (or autostart) before `install`, and expect window/GUI features to work only as far as your compositor allows.
-**Recommended for daily usage:** Sound OS starts automatically upon user login, restarts on crashes, and runs silently as a background Linux service.
-
-Use the provided management script [`scripts/manage_service.sh`](file:///Workspace/GitHub/Sound-OS/scripts/manage_service.sh):
-
+### Option 2: Local LLM via Ollama (100% Offline & Private)
+Best if you have 8+ GB RAM and want everything running locally on your machine:
 ```bash
-# Install and start the service:
-./scripts/manage_service.sh install
-
-# Check service status:
-./scripts/manage_service.sh status
-
-# Follow live recognition and execution logs:
-./scripts/manage_service.sh logs
-
-# Stop the service:
-./scripts/manage_service.sh stop
-
-# Restart the service:
-./scripts/manage_service.sh restart
-
-# Uninstall the service:
-./scripts/manage_service.sh uninstall
+curl -fsSL https://ollama.com/install.sh | sh
+ollama pull qwen3.5:4b
+```
+```env
+SOUNDOS_LLM=1
+OLLAMA_URL=http://localhost:11434
+SOUNDOS_MODEL=qwen3.5:4b
 ```
 
-### Method 4: Detached Daemon via `nohup`
-To run in background across terminal sessions:
+### Option 3: Free Cloud API (Fastest AI Fallback on Any PC)
+Best for laptops with less RAM (< 0.5 s response). Only the **short text** of an unrecognized phrase is sent (never audio), and dangerous commands (`shutdown`, `delete_file`) are **never** allowed from the AI.
+
+* **Groq (Free Tier):**
+  ```env
+  SOUNDOS_LLM=1
+  SOUNDOS_LLM_API_URL=https://api.groq.com/openai/v1
+  SOUNDOS_LLM_API_KEY=gsk_your_free_key
+  SOUNDOS_MODEL=llama-3.1-8b-instant
+  ```
+* **Google Gemini (Free Tier):**
+  ```env
+  SOUNDOS_LLM=1
+  SOUNDOS_LLM_API_URL=https://generativelanguage.googleapis.com/v1beta/openai
+  SOUNDOS_LLM_API_KEY=AIza_your_free_key
+  SOUNDOS_MODEL=gemini-2.5-flash
+  ```
+* **OpenRouter (Free Models):**
+  ```env
+  SOUNDOS_LLM=1
+  SOUNDOS_LLM_API_URL=https://openrouter.ai/api/v1
+  SOUNDOS_LLM_API_KEY=sk-or-your_free_key
+  SOUNDOS_MODEL=meta-llama/llama-3.1-8b-instruct:free
+  ```
+
+---
+
+## 🔧 Troubleshooting & Quick Checks
+
+If your microphone or audio isn't working as expected, run:
 ```bash
-nohup python main.py --no-ui > soundos.log 2>&1 &
-```
-To terminate at any time:
-```bash
-pkill -f "python main.py"
+python scripts/doctor.py   # Checks system tools, voices, and setup
+python check_mic.py        # Tests your microphone input
 ```
 
 ---
 
-## 🗣️ Supported Voice Commands Reference
+<details>
+<summary>🛠️ Advanced Options (Manual Setup, Background Service, Env Vars, & Testing)</summary>
 
-Sound OS supports hundreds of command variants across English and Arabic. Below is an overview of commonly used actions:
-
-### 1. Application Control
-| Arabic Command | English Command | Action |
-|---|---|---|
-| **افتح المتصفح** / **افتحلي فايرفوكس** / **افتح كروم** | `open browser` / `open chrome` | Launch web browser |
-| **اقفل المتصفح** / **اقفلي فايرفوكس** / **طفي الكروم** | `close browser` / `close chrome` | Close specified application |
-| **اقفل تطبيق** / **اقفل التطبيق** / **اقفل البرنامج** | `close app` / `close the app` | Close the active/focused application |
-| **افتح الطرفية** / **افتح الترمينال** | `open terminal` / `launch terminal` | Open terminal emulator |
-| **افتح الآلة الحاسبة** / **هاتلي الحاسبة** | `open calculator` | Launch calculator |
-| **افتح محرر النصوص** / **افتح المفكرة** | `open text editor` / `open notepad` | Open text editor |
-| **افتح الإعدادات** / **افتح الضبط** | `open settings` | Launch system settings panel |
-
-### 2. Audio & Media Controls
-| Arabic Command | English Command | Action |
-|---|---|---|
-| **علي الصوت** / **عليلي الصوت شوية** / **ارفع الصوت** | `turn up volume` / `volume up` | Increase system volume |
-| **وطي الصوت** / **خفف الصوت** / **هدي الصوت** | `lower volume` / `volume down` | Decrease system volume |
-| **اكتم الصوت** / **اكتم** / **طفي الصوت** | `mute` / `silence audio` | Mute audio output |
-| **شغل موسيقى** / **شغلي أغنية** | `play music` / `play media` | Launch default media player |
-
-### 3. Display & Brightness Controls
-| Arabic Command | English Command | Action |
-|---|---|---|
-| **اعلي السطوع** / **زود الإضاءة** | `brightness up` / `increase brightness` | Increase screen brightness |
-| **وطي الإضاءة** / **قلل السطوع** | `brightness down` / `dim screen` | Decrease screen brightness |
-
-### 4. Files & Folders
-| Arabic Command | English Command | Action |
-|---|---|---|
-| **افتح الملفات** / **افتح مدير الملفات** | `open files` / `file manager` | Open default file manager |
-| **افتح التنزيلات** / **افتح التحميلات** | `open downloads` | Open Downloads folder |
-| **افتح المستندات** | `open documents` | Open Documents folder |
-| **اعرض الصور** / **افتح مجلد الصور** | `open pictures` | Open Pictures folder |
-| **اعمل ملف باسم notes.txt** / **انشئ hamza.txt** | `create hamza.txt` / `create file.txt` / `create file.py` | Create file directly with extension in home directory (`~/`) |
-| **اعمل شيت اكسل** / **اعمل شيت بيانات** | `create excel sheet` / `create excel sheet budget` | Create spreadsheet (`.xlsx`) |
-| **اعمل ملف وورد** / **اعمل مستند تقرير** | `create word document` / `create word document report` | Create document (`.docx`) |
-| **اعمل ملف بايثون** / **انشئ سكريبت test** | `create python file` / `create python script test` | Create Python script (`.py`) |
-| **اعمل ملف ماركداون** | `create markdown file readme.md` | Create Markdown file (`.md`) |
-
-### 5. Search & Messaging
-| Arabic Command | English Command | Action |
-|---|---|---|
-| **ابحث عن الطقس اليوم** / **دور على لينكس** | `search for linux tutorials` | Search query in web browser |
-| **ابعت رسالة** / **ارسل رسالة** | `send message` | Open default messaging/mail app |
-
-### 6. Compound Commands 🔗
-Chain actions together naturally using conjunctions (**"و"** in Arabic, **"and"** in English):
-* *"افتح المتصفح وعلي الصوت واقفل الحاسبة"*
-* *"Open terminal and turn up volume and open files"*
-
----
-
-## ⚙️ Configuration & Environment Variables
-
-| Variable | Default / Options | Purpose |
-|---|---|---|
-| `SOUNDOS_NO_UI` | `0` (`1` to enable) | Run headless without graphical window. |
-| `SOUNDOS_TTS_LANG` | `en` (`ar` or `auto`) | Assistant speech voice output language. |
-| `SOUNDOS_TTS_SPEED` | `240` | Words per minute for speech synthesis (`espeak-ng`). |
-| `SOUNDOS_MIC_DEVICE` | Empty (auto-detect) | Manually force specific audio device index/name. |
-| `SOUNDOS_MIC_BACKEND` | `auto` (`sounddevice` / `arecord`) | Audio capture backend selection. |
-| `SOUNDOS_DRY_RUN` | `0` (`1` to enable) | Simulate execution safely without modifying system state. |
-| `SOUNDOS_WAKE_THRESHOLD` | `0.5` | Sensitivity threshold for wake word recognition (OpenWakeWord only). |
-| `SOUNDOS_LLM` | `1` in `main.py` (`0` to disable) | Local LLM fallback (see "Local LLM fallback" above). |
-| `SOUNDOS_MODEL` / `OLLAMA_MODEL` | `qwen3.5:4b` | Ollama model used by the fallback. |
-| `OLLAMA_URL` | `http://localhost:11434` | Where Ollama runs (a remote host is never auto-started). |
-| `SOUNDOS_LLM_TIMEOUT` | `20` (seconds) | Per-call limit after the model is loaded (the first call waits up to 90 s). |
-| `SOUNDOS_LLM_THRESHOLD` | `0.85` | Typo-repair similarity below which the LLM double-checks a rule hit. |
-| `SOUNDOS_PROMPT` | empty (`rules` = experimental) | Prompt for the LLM; `rules` builds it from `rules.py` (measured: not better, about 2x slower). |
-| `SOUNDOS_STT_MODEL` | `tiny` | Whisper model size (`base` is more accurate and slower). |
-| `SOUNDOS_FILES_DIR` | `~` | Where "create file" puts files. `delete_file` only deletes files Sound OS created or files inside `~/SoundOS_Files`. |
-| `SOUNDOS_SAVE_AUDIO` | empty | Folder where every recorded clip is saved (for debugging and for building test sets). |
-
-Any of these can also be written in a `.env` file next to `main.py` (copy `.env.example`); variables already exported in the shell win over `.env`.
-
----
-
-## 🧪 Automated Testing
-
-Sound OS includes a comprehensive automated test suite of over **475+ tests** covering all modules:
-
+### Manual Setup (Without `./install.sh`)
 ```bash
-# Run all automated tests:
-pytest
-
-# Run tests with verbose output:
-pytest -v
-
-# Run Arabic NLP & dialect understanding test suite:
-pytest tests/test_arabic_nlp.py
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+# Ubuntu/Debian:
+sudo apt update && sudo apt install libportaudio2 alsa-utils espeak-ng xdotool wmctrl libnotify-bin pulseaudio-utils
+# Fedora:
+sudo dnf install portaudio alsa-utils espeak-ng xdotool wmctrl libnotify pulseaudio-utils
+# Voices:
+python -m piper.download_voices --data-dir piper-voices en_US-lessac-medium
+python -m piper.download_voices --data-dir piper-voices ar_JO-kareem-medium
 ```
 
----
-
-## 📁 Repository Structure & Roles
-
+### Run Without Mic or Without UI
+```bash
+python main.py --text "افتح المتصفح وعلي الصوت"   # Test with text
+python main.py --wav stt/ar_open.wav              # Test with a WAV file
+python main.py --no-ui                            # Headless mode (no Dave window)
 ```
+
+### Background Service (Systemd User Service on X11)
+```bash
+./scripts/manage_service.sh install   # Install and start on login
+./scripts/manage_service.sh status    # Check status
+./scripts/manage_service.sh logs      # Follow live logs
+./scripts/manage_service.sh stop      # Stop service
+```
+
+### Environment Variables (`.env`)
+| Variable | Default | Purpose |
+|---|---|---|
+| `SOUNDOS_DRY_RUN` | `0` (`1` = safe mode) | Simulate actions without changing system state |
+| `SOUNDOS_STT_MODEL` | `tiny` (`base` = more accurate) | Whisper speech model size |
+| `SOUNDOS_TTS_LANG` | `auto` (`ar` / `en`) | Reply voice language |
+| `SOUNDOS_NO_UI` | `0` (`1` = headless) | Hide Dave desktop window |
+| `SOUNDOS_LLM` | `1` (`0` = rules only) | Enable/disable AI fallback |
+| `SOUNDOS_MODEL` | `qwen3.5:4b` | Model name for Ollama or cloud API |
+| `OLLAMA_URL` | `http://localhost:11434` | Local or remote Ollama URL |
+| `SOUNDOS_LLM_API_URL` | empty | OpenAI-compatible base URL (Groq/Gemini/OpenRouter) |
+| `SOUNDOS_LLM_API_KEY` | empty | API key for `SOUNDOS_LLM_API_URL` |
+| `SOUNDOS_MIC_DEVICE` | empty (auto) | Force specific mic device index/name |
+| `SOUNDOS_FILES_DIR` | `~` | Folder where `create_file` saves files |
+
+### Automated Testing (927+ tests)
+```bash
+pytest -q
+```
+
+### Repository Structure
+```text
 Sound-OS/
-├── audio/            # Mic capture, hardware rate adaptation, wake-word detection (Abram)
-├── stt/              # Offline faster-whisper STT & VAD endpointing (Mahmoud)
-├── intent_parser/    # Normalization, compound parsing, and fuzzy typo-repair (Kero)
-├── safety/           # Security matrix, allowlists, cooldowns, and confirmation (Antonius)
-├── executor/         # Linux OS execution engine, process termination, system actions (Yassin)
-├── ui_tts/           # Dave animated graphical interface and bilingual TTS voice (Youssef)
-├── scripts/          # Diagnostics (doctor.py) and system service tools (manage_service.sh)
-├── tests/            # End-to-end automated unit and integration tests (Kareem)
-├── main.py           # Core pipeline orchestration entry point
-└── CONTRACT.md       # Architectural interface contracts and safety guidelines
+├── audio/            # Mic capture & wake-word detection (Abram)
+├── stt/              # Offline faster-whisper STT (Mahmoud)
+├── intent_parser/    # Normalization, compound rules, fuzzy & LLM fallback (Kero)
+├── safety/           # Allowlists, sandboxing, confirmation & cooldowns (Antonius)
+├── executor/         # Linux OS actions & dry-run (Yassin)
+├── ui_tts/           # Dave GUI, system tray & bilingual Piper TTS (Youssef)
+├── scripts/          # doctor.py, manage_service.sh, benchmarks
+├── tests/            # Automated unit & integration tests (Kareem)
+├── install.sh        # One-command installer
+├── main.py           # Main pipeline entry point
+└── CONTRACT.md       # Module interface contract
 ```
 
----
-
-## 📜 Architectural Contract
-
-All public APIs across modules adhere strictly to the **"Never Raise"** principle defined in [`CONTRACT.md`](CONTRACT.md). Under no circumstance should a hardware failure or operating system error crash the main pipeline loop.
+</details>
