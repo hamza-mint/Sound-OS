@@ -19,6 +19,7 @@ CONTRACT.md Rule 1: wait_for_wake_word() NEVER raises. (KeyboardInterrupt is
 deliberately not swallowed so Ctrl+C can still stop the program.)
 """
 
+import logging
 import os
 import re
 import select
@@ -44,11 +45,21 @@ _oww_model = None                # cached openwakeword model
 _oww_failed = False              # don't retry loading after a failure
 
 
-def _log(msg: str) -> None:
+# Configure module logger
+_logger = logging.getLogger(__name__)
+_logger.addHandler(logging.NullHandler())  # No output by default; apps configure handlers
+
+
+def _log(msg: str, level: int = logging.DEBUG) -> None:
+    """Log a message at the given level. Uses stderr fallback if no handlers configured."""
     try:
-        print(f"[audio] {msg}", file=sys.stderr)
+        _logger.log(level, msg)
     except Exception:
-        pass
+        # Fallback to stderr if logging fails
+        try:
+            print(f"[audio] {msg}", file=sys.stderr)
+        except Exception:
+            pass
 
 
 # --------------------------------------------------------------------------- #
@@ -63,7 +74,9 @@ def _enter_pressed() -> bool:
         if ready:
             sys.stdin.readline()
             return True
-    except Exception:
+    except (OSError, ValueError, AttributeError):
+        # OSError: select error, ValueError: invalid file descriptor
+        # AttributeError: stdin missing isatty method
         pass
     return False
 
@@ -71,7 +84,8 @@ def _enter_pressed() -> bool:
 def _stdin_is_tty() -> bool:
     try:
         return bool(sys.stdin and sys.stdin.isatty())
-    except Exception:
+    except (OSError, AttributeError, ValueError):
+        # OSError: stdin error, AttributeError: missing isatty, ValueError: invalid stdin
         return False
 
 
@@ -101,16 +115,18 @@ def _load_oww():
 
         try:
             _oww_model = build()
-        except Exception:
+        except (ImportError, OSError, RuntimeError, ValueError, TypeError) as exc:
+            # ImportError: model file not found, OSError: onnx runtime error
+            # RuntimeError: inference error, ValueError/TypeError: invalid model config
             # Try downloading if spec is a named model and download helper is available
             try:
                 from openwakeword.utils import download_models
                 download_models([spec])
                 _oww_model = build()
-            except Exception:
+            except (ImportError, OSError, RuntimeError, ValueError, TypeError):
                 _oww_model = None
         _log(f"openwakeword model loaded: {spec}")
-    except Exception as exc:
+    except (ImportError, OSError, RuntimeError) as exc:
         _log(f"openwakeword unavailable ({exc}); using fallback")
         _oww_model = None
         _oww_failed = True
@@ -123,7 +139,8 @@ def _wait_openwakeword(model) -> bool:
 
     try:
         threshold = float(os.environ.get("SOUNDOS_WAKE_THRESHOLD", "0.5"))
-    except Exception:
+    except (ValueError, TypeError):
+        # ValueError: invalid float format, TypeError: None or non-string
         threshold = 0.5
 
     mic = MicStream(WAKE_BLOCK_SAMPLES)
@@ -133,7 +150,8 @@ def _wait_openwakeword(model) -> bool:
     try:
         try:
             model.reset()
-        except Exception:
+        except (AttributeError, RuntimeError, OSError):
+            # AttributeError: no reset method, RuntimeError/OSError: reset failed
             pass
         while True:
             block = mic.read()
@@ -251,7 +269,7 @@ def get_wake_max_seconds() -> float:
         if val != val or not (MIN_MAX_SECONDS <= val <= MAX_MAX_SECONDS):
             return DEFAULT_MAX_SECONDS
         return val
-    except Exception:
+    except (ValueError, TypeError):
         return DEFAULT_MAX_SECONDS
 
 
@@ -379,7 +397,10 @@ def _classify(text: str, full_decode=None):
         return ("heard", text)
     try:                                           # only now: the slower second decode
         second = full_decode()
-    except Exception:
+    except (RuntimeError, OSError, ValueError, ImportError, AttributeError) as exc:
+        # RuntimeError/OSError: STT backend error, ValueError: invalid audio
+        # ImportError: missing module, AttributeError: missing method
+        _log(f"full_decode failed: {exc}")
         second = ""
     if second and second != text:
         return verdict(second) or ("heard", second)
@@ -392,7 +413,7 @@ def _wait_phrase_or_enter() -> bool:
     global _pending_command, _pending_audio
     try:
         from stt import transcribe_wake, transcribe
-    except Exception:
+    except (ImportError, ModuleNotFoundError):
         transcribe_wake, transcribe = None, None
 
     # Fallback to pure energy mode if requested or if stt unavailable
@@ -494,7 +515,7 @@ def _wait_phrase_or_enter() -> bool:
                         try:
                             from .debug_clips import save_clip
                             save_clip(audio_arr, text, "wake")      # only if SOUNDOS_SAVE_AUDIO is set
-                        except Exception:
+                        except (ImportError, OSError, ValueError):
                             pass
                         if text:
                             kind, payload = _classify(text, lambda: _extract_stt_text(transcribe(audio_arr)))
@@ -513,7 +534,7 @@ def _wait_phrase_or_enter() -> bool:
                                 _log(f"Heard '{payload[1]}' ({payload[0]}) - say 'Hey Dave' first for this one.")
                             else:
                                 _log(f"Heard: '{payload}' (waiting for 'Hey Dave' or command)...")
-                    except Exception as exc:
+                    except (RuntimeError, OSError, ValueError, ImportError, AttributeError) as exc:
                         _log(f"STT check error: {exc}")
 
                 # Reset to resume continuous listening without reopening the mic
@@ -541,7 +562,7 @@ def _wait_energy_or_enter() -> bool:
         if fixed:
             try:
                 threshold = float(fixed)
-            except Exception:
+            except (ValueError, TypeError):
                 threshold = None
 
         noise = []
@@ -585,7 +606,7 @@ def _wait_enter_only() -> None:
         try:
             sys.stdin.readline()
             return
-        except Exception:
+        except (OSError, ValueError):
             pass
     time.sleep(1.0)      # no mic and no TTY: avoid a busy loop in callers
 

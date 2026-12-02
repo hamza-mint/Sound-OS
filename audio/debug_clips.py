@@ -40,5 +40,5 @@ def save_clip(audio, text: str, where: str) -> None:
             w.setsampwidth(2)
             w.setframerate(SAMPLE_RATE)
             w.writeframes(pcm.tobytes())
-    except Exception:
+    except (OSError, ValueError, AttributeError):
         pass

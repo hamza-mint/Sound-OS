@@ -17,6 +17,7 @@ CONTRACT.md Rule 1: public functions here NEVER raise. On any failure
 or "" as the very last resort.
 """
 
+import logging
 import math
 import os
 import subprocess
@@ -55,17 +56,28 @@ SPECTRAL_FLOOR_DB = -40.0    # minimum spectral floor in dB
 SPECTRAL_GATE_DB = -25.0     # gating threshold in dB relative to peak
 
 
-def _log(msg: str) -> None:
+# Configure module logger
+_logger = logging.getLogger(__name__)
+_logger.addHandler(logging.NullHandler())  # No output by default; apps configure handlers
+
+
+def _log(msg: str, level: int = logging.DEBUG) -> None:
+    """Log a message at the given level. Uses stderr fallback if no handlers configured."""
     try:
-        print(f"[audio] {msg}", file=sys.stderr)
+        _logger.log(level, msg)
     except Exception:
-        pass
+        # Fallback to stderr if logging fails
+        try:
+            print(f"[audio] {msg}", file=sys.stderr)
+        except Exception:
+            pass
 
 
 def _env_float(name: str, default: float) -> float:
     try:
         return float(os.environ.get(name, default))
-    except Exception:
+    except (ValueError, TypeError):
+        # ValueError: invalid float format, TypeError: None or non-string
         return default
 
 
@@ -80,7 +92,8 @@ def rms(buf: bytes) -> float:
         if not samples:
             return 0.0
         return math.sqrt(sum(s * s for s in samples) / len(samples))
-    except Exception:
+    except (ValueError, OverflowError):
+        # ValueError: buffer size mismatch, OverflowError: sum too large
         return 0.0
 
 
@@ -96,7 +109,8 @@ def compute_threshold(noise_levels: List[float]) -> float:
         clean = ordered[:-1] if len(ordered) > 4 else ordered
         noise = clean[len(clean) // 4]          # 25th percentile
         return min(max(floor, noise * 3.0), 3000.0)
-    except Exception:
+    except (IndexError, TypeError, ValueError):
+        # IndexError: empty clean list, TypeError: non-numeric elements, ValueError: math domain
         return 300.0
 
 
@@ -143,7 +157,9 @@ def compute_spectral_threshold(noise_frames: List[np.ndarray], sr: int = SAMPLE_
         threshold_rms = speech_band_rms * 3.0
 
         return float(np.clip(threshold_rms, 200.0, 2000.0))
-    except Exception:
+    except (ValueError, IndexError, ZeroDivisionError, ImportError, RuntimeError):
+        # ValueError: invalid nperseg, IndexError: empty freqs, ZeroDivisionError: freq_resolution
+        # ImportError: scipy not available, RuntimeError: welch computation failed
         return 300.0
 
 
@@ -246,15 +262,26 @@ def write_wav(path: str, pcm: bytes) -> bool:
             wf.setframerate(SAMPLE_RATE)
             wf.writeframes(pcm)
         return True
-    except Exception as exc:
+    except (OSError, IOError, wave.Error, ValueError) as exc:
+        # OSError/IOError: file system errors, wave.Error: WAV format errors, ValueError: invalid params
         _log(f"write_wav failed: {exc}")
         return False
 
 
 def _new_wav_path() -> str:
-    fd, path = tempfile.mkstemp(prefix="soundos_", suffix=".wav")
-    os.close(fd)
-    return os.path.abspath(path)
+    try:
+        fd, path = tempfile.mkstemp(prefix="soundos_", suffix=".wav")
+        os.close(fd)
+        return os.path.abspath(path)
+    except (OSError, IOError) as exc:
+        _log(f"_new_wav_path failed: {exc}")
+        # Fallback: try a simpler temp file
+        try:
+            import uuid
+            path = os.path.join(tempfile.gettempdir(), f"soundos_{uuid.uuid4().hex}.wav")
+            return path
+        except (OSError, ValueError, ImportError):
+            return os.path.join(tempfile.gettempdir(), "soundos_fallback.wav")
 
 
 class _Resampler:
@@ -278,6 +305,14 @@ class _Resampler:
         self.pos = 0.0                                    # where the next output sample sits in buf
 
     def process(self, x: np.ndarray) -> np.ndarray:
+        """Process a block of input samples through the resampling filter.
+
+        Args:
+            x: Input samples at the source sample rate.
+
+        Returns:
+            Resampled output at the destination sample rate (16 kHz).
+        """
         x = np.asarray(x, dtype=np.float64)
         if x.size == 0:
             return np.zeros(0)
@@ -403,7 +438,9 @@ class MicStream:
                         if user_dev.lower() in dev.get("name", "").lower():
                             candidates.append(idx)
                             break
-                except Exception:
+                except (OSError, ValueError, AttributeError, KeyError):
+                    # OSError: device query failed, ValueError: invalid device index
+                    # AttributeError: missing attributes, KeyError: missing dict keys
                     pass
 
         # 2. System default device (if valid input)
@@ -413,7 +450,10 @@ class MicStream:
                 dev_info = sd.query_devices(default_in)
                 if dev_info.get("max_input_channels", 0) > 0:
                     candidates.append(default_in)
-        except Exception:
+        except (OSError, ValueError, AttributeError, KeyError, IndexError):
+            # OSError: device query failed, ValueError: invalid device
+            # AttributeError: missing attributes, KeyError: missing dict keys
+            # IndexError: default device tuple empty
             pass
 
         # 3. Enumerate all audio input devices
@@ -428,7 +468,9 @@ class MicStream:
                         virtual_devs.append(idx)
                     else:
                         hw_devs.append(idx)
-        except Exception:
+        except (OSError, ValueError, AttributeError, KeyError):
+            # OSError: device query failed, ValueError: invalid device
+            # AttributeError: missing attributes, KeyError: missing dict keys
             pass
 
         # Order: user preference -> system default -> virtual servers -> hardware devices -> None (default)
@@ -457,12 +499,20 @@ class MicStream:
                     dev_info = sd.query_devices(dev)
                     if dev_info.get("max_input_channels", 0) <= 0:
                         continue
-                except Exception:
+                except (OSError, ValueError, AttributeError, KeyError):
+                    # OSError: device query failed, ValueError: invalid device index
+                    # AttributeError: missing attributes, KeyError: missing dict keys
                     pass
 
             dev_name = dev_info.get("name", f"device #{dev}" if dev is not None else "default")
-            native_sr = int(dev_info.get("default_samplerate", 44100))
-            max_ch = int(dev_info.get("max_input_channels", 2))
+            try:
+                native_sr = int(dev_info.get("default_samplerate", 44100))
+            except (ValueError, TypeError):
+                native_sr = 44100
+            try:
+                max_ch = int(dev_info.get("max_input_channels", 2))
+            except (ValueError, TypeError):
+                max_ch = 2
 
             # Attempt A: Direct 16000 Hz Mono (optimal zero-overhead path)
             try:
@@ -481,7 +531,8 @@ class MicStream:
                 self._native_block_samples = self.block_samples
                 self.device_name = f"{dev_name} (16kHz mono native)"
                 return True
-            except Exception as e_direct:
+            except (OSError, ValueError, RuntimeError) as e_direct:
+                # OSError: PortAudio error, ValueError: invalid params, RuntimeError: stream error
                 _log(f"Direct 16kHz mono failed on {dev_name}: {e_direct}; attempting laptop rate adaptation...")
 
             # Attempt B: Laptop Hardware-Rate & Stereo Adaptation
@@ -510,7 +561,8 @@ class MicStream:
                         self.device_name = f"{dev_name} ({sr}Hz {ch}ch -> 16kHz mono software adapted)"
                         _log(f"Configured laptop mic: {self.device_name}")
                         return True
-                    except Exception:
+                    except (OSError, ValueError, RuntimeError):
+                        # OSError: PortAudio error, ValueError: invalid params, RuntimeError: stream error
                         continue
 
         return False
@@ -537,28 +589,35 @@ class MicStream:
                 else:
                     try:
                         proc.kill()
-                    except Exception:
+                    except (ProcessLookupError, OSError):
+                        # ProcessLookupError: process already dead, OSError: other process error
                         pass
-            except Exception:
+            except (OSError, ValueError, FileNotFoundError):
+                # OSError: subprocess error, ValueError: invalid args, FileNotFoundError: arecord not found
                 continue
         return False
 
     def close(self) -> None:
+        """Close the microphone stream and release all resources."""
         try:
             if self._sd_stream is not None:
                 self._sd_stream.stop()
                 self._sd_stream.close()
-        except Exception:
+        except (OSError, AttributeError, RuntimeError):
+            # OSError: PortAudio error, AttributeError: stream already closed
+            # RuntimeError: stream operation failed
             pass
         self._sd_stream = None
         try:
             if self._proc is not None:
                 self._proc.terminate()
                 self._proc.wait(timeout=1)
-        except Exception:
+        except (OSError, subprocess.TimeoutExpired, ProcessLookupError):
+            # OSError: process error, TimeoutExpired: wait timeout
+            # ProcessLookupError: process already dead
             try:
                 self._proc.kill()  # type: ignore[union-attr]
-            except Exception:
+            except (OSError, ProcessLookupError):
                 pass
         self._proc = None
 
@@ -603,7 +662,9 @@ class MicStream:
                         return None
                     buf += chunk
                 return buf
-        except Exception as exc:
+        except (OSError, ValueError, AttributeError, RuntimeError, IOError) as exc:
+            # OSError: PortAudio/subprocess error, ValueError: buffer/reshape error
+            # AttributeError: missing attributes, RuntimeError: stream error, IOError: read error
             _log(f"mic read failed: {exc}")
         return None
 
@@ -646,7 +707,7 @@ def _silent_wav(seconds: float = 0.5) -> str:
         path = _new_wav_path()
         pcm = b"\x00\x00" * int(SAMPLE_RATE * seconds)
         return path if write_wav(path, pcm) else ""
-    except Exception:
+    except (OSError, ValueError):
         return ""
 
 
@@ -724,6 +785,9 @@ def _record_utterance(max_seconds: float, silence_seconds: float, is_wake: bool 
             if silent_run >= silence_blocks:
                 stopped_on_silence = True
                 break
+    except (OSError, ValueError, RuntimeError, IOError) as exc:
+        _log(f"_record_utterance error: {exc}")
+        return "" if is_wake else _silent_wav()
     finally:
         mic.close()
 

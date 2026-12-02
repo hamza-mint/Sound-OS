@@ -101,7 +101,7 @@ def _run_subcommand(args: list[str], timeout_sec: float = 0.85) -> Tuple[bool, s
         return False, err or f"Process exited with code {proc.returncode}."
     except subprocess.TimeoutExpired:
         return False, f"Command timed out after {timeout_sec}s."
-    except Exception as exc:
+    except (OSError, subprocess.SubprocessError) as exc:
         return False, str(exc)
 
 
@@ -121,7 +121,7 @@ def _spawn_detached(args: list[str], timeout_sec: float = 0.85) -> Tuple[bool, s
             start_new_session=True,
         )
         return True, "Launched successfully."
-    except Exception as exc:
+    except (OSError, subprocess.SubprocessError) as exc:
         return False, str(exc)
 
 
@@ -302,7 +302,7 @@ def _try_focus_window(proc_name: str) -> bool:
                     )
                     if run_res.returncode == 0:
                         return True
-        except Exception:
+        except (subprocess.TimeoutExpired, OSError, subprocess.SubprocessError):
             pass
 
     # 3. Wayland-native window focusing
@@ -322,7 +322,7 @@ def _try_focus_window(proc_name: str) -> bool:
                 )
                 if res.returncode == 0:
                     return True
-            except Exception:
+            except (subprocess.TimeoutExpired, OSError, subprocess.SubprocessError):
                 pass
 
         # Sway / Hyprland / wlroots - use swaymsg / hyprctl
@@ -336,7 +336,7 @@ def _try_focus_window(proc_name: str) -> bool:
                 ok, _ = _run_subcommand(["swaymsg", f'[title="{proc_name}"] focus'])
                 if ok:
                     return True
-            except Exception:
+            except (subprocess.TimeoutExpired, OSError, subprocess.SubprocessError):
                 pass
 
         if compositor == "hyprland" and shutil.which("hyprctl"):
@@ -345,7 +345,7 @@ def _try_focus_window(proc_name: str) -> bool:
                 ok, _ = _run_subcommand(["hyprctl", "dispatch", "focuswindow", f"class:{proc_name}"])
                 if ok:
                     return True
-            except Exception:
+            except (subprocess.TimeoutExpired, OSError, subprocess.SubprocessError):
                 pass
 
         # Generic wlr-foreign-toplevel-management (not widely available, skip)
@@ -453,7 +453,7 @@ def terminate_app(app_config: Dict[str, Any]) -> Tuple[bool, str]:
                     )
                     if res.returncode == 0:
                         return True, "Closed active window."
-                except Exception:
+                except (subprocess.TimeoutExpired, OSError, subprocess.SubprocessError):
                     pass
 
             # Sway - close focused window
@@ -462,7 +462,7 @@ def terminate_app(app_config: Dict[str, Any]) -> Tuple[bool, str]:
                     ok, _ = _run_subcommand(["swaymsg", "[focused] kill"])
                     if ok:
                         return True, "Closed active window."
-                except Exception:
+                except (subprocess.TimeoutExpired, OSError, subprocess.SubprocessError):
                     pass
 
             # Hyprland - close active window
@@ -471,7 +471,7 @@ def terminate_app(app_config: Dict[str, Any]) -> Tuple[bool, str]:
                     ok, _ = _run_subcommand(["hyprctl", "dispatch", "closewindow", "active"])
                     if ok:
                         return True, "Closed active window."
-                except Exception:
+                except (subprocess.TimeoutExpired, OSError, subprocess.SubprocessError):
                     pass
 
         # 2. Try closing the most recently launched app
@@ -536,7 +536,7 @@ def terminate_app(app_config: Dict[str, Any]) -> Tuple[bool, str]:
                             if _last_launched_process == proc_name:
                                 _last_launched_process = None
                         return True, f"Gracefully closed {proc_name}."
-        except Exception:
+        except (subprocess.TimeoutExpired, OSError, subprocess.SubprocessError):
             pass
 
     # Wayland-native window closing for specific app
@@ -555,7 +555,7 @@ def terminate_app(app_config: Dict[str, Any]) -> Tuple[bool, str]:
                         if _last_launched_process == proc_name:
                             _last_launched_process = None
                     return True, f"Gracefully closed {proc_name}."
-            except Exception:
+            except (subprocess.TimeoutExpired, OSError, subprocess.SubprocessError):
                 pass
 
         # Sway - close by app_id
@@ -567,7 +567,7 @@ def terminate_app(app_config: Dict[str, Any]) -> Tuple[bool, str]:
                         if _last_launched_process == proc_name:
                             _last_launched_process = None
                     return True, f"Gracefully closed {proc_name}."
-            except Exception:
+            except (subprocess.TimeoutExpired, OSError, subprocess.SubprocessError):
                 pass
 
         # Hyprland - close by class
@@ -579,7 +579,7 @@ def terminate_app(app_config: Dict[str, Any]) -> Tuple[bool, str]:
                         if _last_launched_process == proc_name:
                             _last_launched_process = None
                     return True, f"Gracefully closed {proc_name}."
-            except Exception:
+            except (subprocess.TimeoutExpired, OSError, subprocess.SubprocessError):
                 pass
 
     # 2. Standard pkill termination with fallbacks
@@ -626,7 +626,7 @@ def _file_manager_cmd(path: str) -> list:
                              text=True, timeout=2).stdout.lower()
         if any(fm in out for fm in _FILE_MANAGERS) and shutil.which("xdg-open"):
             return ["xdg-open", path]
-    except Exception:
+    except (subprocess.TimeoutExpired, OSError, subprocess.SubprocessError):
         pass
     desktop = os.environ.get("XDG_CURRENT_DESKTOP", "").upper()
     preferred = [fm for key, fm in _DESKTOP_FM.items() if key in desktop]
@@ -642,7 +642,7 @@ def open_directory(folder_path_str: str) -> Tuple[bool, str]:
     if not path.exists():
         try:
             path.mkdir(parents=True, exist_ok=True)
-        except Exception as exc:
+        except (OSError, PermissionError) as exc:
             return False, f"Folder does not exist and could not be created: {exc}"
 
     return _spawn_detached(_file_manager_cmd(str(path)))
@@ -658,7 +658,7 @@ def _load_created() -> set:
     try:
         with open(_created_registry_path(), "r", encoding="utf-8") as f:
             return {str(p) for p in json.load(f)}
-    except Exception:
+    except (OSError, json.JSONDecodeError):
         return set()
 
 
@@ -669,7 +669,7 @@ def _save_created(paths: set) -> None:
         tmp = reg.with_suffix(".tmp")
         tmp.write_text(json.dumps(sorted(paths), ensure_ascii=False), encoding="utf-8")
         tmp.replace(reg)
-    except Exception:
+    except (OSError, json.JSONDecodeError):
         pass                                   # a registry problem must never break file creation
 
 
@@ -696,7 +696,7 @@ def create_user_file(filename: str = "new_file.txt") -> Tuple[bool, str]:
         target_file.touch(exist_ok=False)
         _save_created(_load_created() | {str(target_file.resolve())})
         return True, f"File '{clean_name}' created at {dest_dir}."
-    except Exception as exc:
+    except (OSError, PermissionError) as exc:
         return False, f"Failed to create file: {exc}"
 
 
@@ -739,6 +739,21 @@ def delete_user_file(filename: str, dry_run: bool = False) -> Tuple[bool, str]:
         _save_created(_load_created() - {str(real)})
         return True, f"File '{filename}' moved to trash."
     return False, f"Trash deletion failed: {out}"
+
+
+def _run_subcommand(cmd: list, timeout_sec: float = 0.85) -> Tuple[bool, str]:
+    """Run a subprocess command with timeout, returning (success, output)."""
+    try:
+        result = subprocess.run(
+            cmd, capture_output=True, text=True, timeout=timeout_sec
+        )
+        if result.returncode == 0:
+            return True, result.stdout.strip()
+        return False, result.stderr.strip() or f"exit code {result.returncode}"
+    except subprocess.TimeoutExpired:
+        return False, "timeout"
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, str(exc)
 
 
 # ---------------------------------------------------------

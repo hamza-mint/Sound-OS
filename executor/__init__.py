@@ -418,7 +418,8 @@ def _run_with_timeout(func: Callable, timeout_sec: float, *args, **kwargs) -> Tu
     """
     result_queue = queue.Queue()
 
-    def target():
+    def target() -> None:
+        """Thread target that executes the handler and puts result in queue."""
         try:
             success, message = func(*args, **kwargs)
             result_queue.put(("success", (success, message)))
