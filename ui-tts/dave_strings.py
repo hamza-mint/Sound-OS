@@ -19,6 +19,8 @@ STRINGS = {
         "click": ("Hi!", "Need something?", "I'm listening!", "Beep. Boop!"),
         "menu_hi": "Say hi",
         "menu_home": "Send Dave home",
+        "color_set": "{name} Dave!",
+        "color_names": {"white": "White", "black": "Black", "green": "Green", "purple": "Purple", "grey": "Grey"},
     },
     "ar": {
         "greeting": "أهلاً! أنا ديف.\nكيف أقدر أساعدك؟",
@@ -27,6 +29,8 @@ STRINGS = {
         "click": ("أهلاً!", "هل تحتاج شيئاً؟", "أنا أسمعك!", "بيب. بوب!"),
         "menu_hi": "قل مرحباً",
         "menu_home": "أرسل ديف إلى البيت",
+        "color_set": "ديف {name}!",
+        "color_names": {"white": "الأبيض", "black": "الأسود", "green": "الأخضر", "purple": "البنفسجي", "grey": "الرمادي"},
     },
 }
 
@@ -79,3 +83,33 @@ def t(key, lang=None):
 def is_rtl(text):
     """True if the text should be laid out right to left (it contains Arabic script)."""
     return bool(_ARABIC.search(str(text or "")))
+
+
+# ---------- colors ----------
+# Words people say for each color (English and Arabic). Add more words here freely.
+COLOR_WORDS = {
+    "white": ("white", "default", "original", "أبيض", "ابيض", "الأبيض", "الابيض", "الأصلي", "الاصلي"),
+    "black": ("black", "أسود", "اسود", "الأسود", "الاسود"),
+    "green": ("green", "أخضر", "اخضر", "الأخضر", "الاخضر"),
+    "purple": ("purple", "violet", "بنفسجي", "البنفسجي", "موف", "ارجواني", "أرجواني"),
+    "grey": ("grey", "gray", "silver", "bmo", "رمادي", "الرمادي", "رصاصي", "الرصاصي"),
+}
+
+
+def detect_color(text):
+    """Which of Dave's colors a sentence asks for, or None. 'turn black', 'be green please',
+    'غير لونك الى الاسود' ... If several colors are named, the last one wins ('from black to green')."""
+    text = str(text or "").lower()
+    best, best_at = None, -1
+    for color, words in COLOR_WORDS.items():
+        for w in words:
+            for m in re.finditer(r"(?<![\w])" + re.escape(w) + r"(?![\w])", text):
+                if m.start() > best_at:
+                    best, best_at = color, m.start()
+    return best
+
+
+def color_label(color, lang=None):
+    """The color's name in Dave's language, e.g. 'Black' / 'الأسود'."""
+    names = t("color_names", lang)
+    return names.get(color, color) if isinstance(names, dict) else color

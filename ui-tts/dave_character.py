@@ -30,6 +30,24 @@ BLUSH = (114, 201, 237)
 TALK_MOUTH_OUTER = (16, 40, 63)
 TALK_MOUTH_INNER = (50, 155, 203)
 
+# ---------- Color themes (add your own: copy a block, rename it, change the colors) ----------
+#   body = chassis, body2 = its shaded edge / arms / ears, face = the screen, eye = eyes and eye-shaped
+#   lines, blush = cheeks, mouth_out / mouth_in = mouth when he talks or smiles, accent = antenna and chest light
+THEMES = {
+    "white": dict(body=BODY, body2=BODY2, face=FACE, eye=EYE, blush=BLUSH,
+                  mouth_out=TALK_MOUTH_OUTER, mouth_in=TALK_MOUTH_INNER, accent=ACCENT),
+    "black": dict(body=(46, 48, 57), body2=(24, 25, 31), face=(6, 6, 8), eye=(255, 45, 45), blush=(255, 80, 80),
+                  mouth_out=(70, 8, 8), mouth_in=(205, 30, 30), accent=(255, 70, 70)),
+    "green": dict(body=(86, 190, 96), body2=(48, 134, 62), face=(18, 56, 30), eye=(255, 224, 40), blush=(255, 214, 10),
+                  mouth_out=(8, 32, 16), mouth_in=(235, 190, 20), accent=(255, 224, 40)),
+    "purple": dict(body=(96, 54, 146), body2=(58, 31, 96), face=(12, 20, 62), eye=(90, 160, 255), blush=(110, 130, 255),
+                   mouth_out=(5, 9, 34), mouth_in=(60, 110, 230), accent=(160, 120, 255)),
+    "grey": dict(body=(152, 160, 164), body2=(104, 112, 118), face=(176, 232, 208), eye=(22, 56, 48), blush=(240, 150, 170),
+                 mouth_out=(22, 56, 48), mouth_in=(40, 120, 96), accent=(60, 200, 140)),
+}
+THEME_NAMES = tuple(THEMES)
+THEME_SPEED = 7.0            # how fast he changes color (bigger = faster)
+
 HX, HY = 210, 150            # head center in Dave's own drawing space
 
 
@@ -73,6 +91,9 @@ class Character:
         self.heard = ""
         self.last_t, self.dt = None, 1 / 60
         self.bub = 0.0                                   # thought bubble size 0..1
+        self.theme = "white"                             # which color he wears
+        self._cf = {k: tuple(float(x) for x in v) for k, v in THEMES["white"].items()}   # colors right now
+        self.colors = dict(THEMES["white"])              # the same, as whole numbers for the pen
         self.talk, self.talk_target, self.talk_t = 0.0, 0.0, -10.0     # how open his mouth is
         # smoothed pose: head x, head y, head tilt, left hand xy, right hand xy
         self.pose = [0.0, 0.0, 0.0, 158.0, 226.0, 262.0, 226.0]
@@ -84,6 +105,22 @@ class Character:
             self.state, self.state_t, self.heard = "heard", now, str(arg)
         elif cmd == "done":
             self.state, self.state_t = ("ok" if arg else "fail"), now
+
+    def set_theme(self, name):
+        """Switch color ('white', 'black', 'green', 'purple', 'grey'). He fades to it smoothly.
+        Returns False (and changes nothing) for a name that does not exist."""
+        name = str(name or "").strip().lower()
+        if name not in THEMES:
+            return False
+        self.theme = name
+        return True
+
+    def _fade_colors(self):
+        f = 1 - math.exp(-self.dt * THEME_SPEED)
+        goal = THEMES[self.theme]
+        for k, cur in self._cf.items():
+            self._cf[k] = tuple(cur[i] + (goal[k][i] - cur[i]) * f for i in range(3))
+            self.colors[k] = tuple(int(round(x)) for x in self._cf[k])
 
     def set_mouth(self, level):
         """How open his mouth should be, 0.0 (closed) - 1.0. Send it again at least every
@@ -108,7 +145,8 @@ class Character:
             self.state, self.state_t, self.heard = "idle", now, ""
             state, st = "idle", 0.0
         thinking = state in ("listening", "heard")
-        accent = GREEN if state == "ok" else RED if state == "fail" else ACCENT
+        self._fade_colors()
+        accent = GREEN if state == "ok" else RED if state == "fail" else self.colors["accent"]
 
         dx = 0.0                                             # little shake on failure
         if state == "fail" and st > 0.3:
@@ -130,6 +168,7 @@ class Character:
 
     def _robot(self, pen, state, thinking, t, st, dx, accent,
                off=(0.0, 0.0), shadow=1.0, pose_to=None, happy=False, sparkles=True, talk=0.0):
+        c = self.colors                                       # the colors he wears right now
         ok, fail = state == "ok", state == "fail"
         face_ok = ok or happy
 
@@ -167,18 +206,18 @@ class Character:
 
         # arms + body
         pen.set(ox=dx + hx_ * 0.3 + off[0], oy=hy_ * 0.5 + off[1])
-        pen.stroke([(178, 204), (lhx, lhy)], 15, BODY2)
-        pen.stroke([(242, 204), (rhx, rhy)], 15, BODY2)
-        pen.ell(210, 210, 40, 33, BODY2)
-        pen.ell(210, 207, 40, 32, BODY)
-        pen.ell(210, 212, 15, 11, FACE)
+        pen.stroke([(178, 204), (lhx, lhy)], 15, c["body2"])
+        pen.stroke([(242, 204), (rhx, rhy)], 15, c["body2"])
+        pen.ell(210, 210, 40, 33, c["body2"])
+        pen.ell(210, 207, 40, 32, c["body"])
+        pen.ell(210, 212, 15, 11, c["face"])
         glow = 0.55 + 0.45 * math.sin(t * 3)
         pen.ell(210, 212, 6.5, 6.5, accent + (int(130 + 125 * glow),))
 
         # head (tilts around the neck)
         pen.set(ox=HX + dx + hx_ + off[0], oy=HY + hy_ + off[1], rot=rot, px=0, py=50)
-        pen.ell(-66, 4, 9, 17, BODY2)                      # ears
-        pen.ell(66, 4, 9, 17, BODY2)
+        pen.ell(-66, 4, 9, 17, c["body2"])                      # ears
+        pen.ell(66, 4, 9, 17, c["body2"])
 
         ax = 6 * math.sin(t * 2.2)                          # antenna
         ay = -74
@@ -188,17 +227,17 @@ class Character:
             ax = 0
         elif fail:
             ax, ay = -13, -62
-        pen.stroke([(0, -42), (ax * 0.5, -58), (ax, ay + 4)], 4, BODY2)
+        pen.stroke([(0, -42), (ax * 0.5, -58), (ax, ay + 4)], 4, c["body2"])
         pulse = min(1.0, 0.6 + 0.4 * math.sin(t * (7 if thinking else 3)) + 0.5 * talk)
         pen.ell(ax, ay, 15, 15, accent + (int(70 * pulse),))
         pen.ell(ax, ay, 8, 8, _mix(accent, WHITE, 0.25 * pulse) if thinking else accent)
 
-        pen.rrect(-62, -46, 62, 48, 42, BODY2)              # head
-        pen.rrect(-62, -48, 62, 44, 42, BODY)
+        pen.rrect(-62, -46, 62, 48, 42, c["body2"])              # head
+        pen.rrect(-62, -48, 62, 44, 42, c["body"])
         pen.ell(-36, -33, 16, 6, (255, 255, 255, 120), rot=-0.4)
-        pen.rrect(-48, -30, 48, 28, 24, FACE)               # face plate
-        pen.ell(-37, 13, 7.5, 4.5, BLUSH + ((200 if face_ok else 95),))
-        pen.ell(37, 13, 7.5, 4.5, BLUSH + ((200 if face_ok else 95),))
+        pen.rrect(-48, -30, 48, 28, 24, c["face"])               # face plate
+        pen.ell(-37, 13, 7.5, 4.5, c["blush"] + ((200 if face_ok else 95),))
+        pen.ell(37, 13, 7.5, 4.5, c["blush"] + ((200 if face_ok else 95),))
 
         # eyes
         if thinking:
@@ -212,16 +251,16 @@ class Character:
         for sg in (-1, 1):
             cx, cy = sg * 20 + lx, -3 + ly
             if face_ok:                                       # happy ^ ^
-                pen.stroke(_arc(cx, cy + 4, 9, 9, math.pi * 1.05, math.pi * 1.95), 4.5, EYE)
+                pen.stroke(_arc(cx, cy + 4, 9, 9, math.pi * 1.05, math.pi * 1.95), 4.5, c["eye"])
             else:
                 rx, ry = (7.5, 8.5) if fail else (8.5, 11)
-                pen.ell(cx, cy, rx + 5, ry * blink + 5, EYE + (45,))
-                pen.ell(cx, cy, rx, ry * blink, EYE)
+                pen.ell(cx, cy, rx + 5, ry * blink + 5, c["eye"] + (45,))
+                pen.ell(cx, cy, rx, ry * blink, c["eye"])
                 if blink > 0.5:
                     pen.ell(cx + 2.5, cy - 3.5, 2.6, 2.6, WHITE)
         if fail:                                              # sad brows + tear
-            pen.stroke([(-31, -14), (-12, -22)], 3.2, EYE)
-            pen.stroke([(12, -22), (31, -14)], 3.2, EYE)
+            pen.stroke([(-31, -14), (-12, -22)], 3.2, c["eye"])
+            pen.stroke([(12, -22), (31, -14)], 3.2, c["eye"])
             if st > 0.5:
                 pr = ((st - 0.5) * 0.8) % 1
                 pen.ell(-24, 9 + pr * 16, 3, 4.6, (130, 200, 255, int(220 * (1 - pr))))
@@ -231,17 +270,17 @@ class Character:
             ry = 2.0 + 9.5 * talk
             rx = 6.0 + 5.0 * talk
             cy = 13.5 + 3.5 * talk
-            pen.ell(0, cy, rx, ry, TALK_MOUTH_OUTER)
+            pen.ell(0, cy, rx, ry, c["mouth_out"])
             if talk > 0.25:
-                pen.ell(0, cy + ry * 0.45, rx * 0.6, ry * 0.45, TALK_MOUTH_INNER)
+                pen.ell(0, cy + ry * 0.45, rx * 0.6, ry * 0.45, c["mouth_in"])
         elif face_ok:
-            pen.poly(_arc(0, 8, 11, 12, 0, math.pi), TALK_MOUTH_INNER)
+            pen.poly(_arc(0, 8, 11, 12, 0, math.pi), c["mouth_in"])
         elif fail:
-            pen.stroke(_arc(0, 24, 9, 7, math.pi * 1.15, math.pi * 1.85), 3.2, EYE)
+            pen.stroke(_arc(0, 24, 9, 7, math.pi * 1.15, math.pi * 1.85), 3.2, c["eye"])
         elif thinking:
-            pen.ell(lx * 0.5, 15, 3.6, 4.2 + 0.8 * math.sin(t * 5), EYE)
+            pen.ell(lx * 0.5, 15, 3.6, 4.2 + 0.8 * math.sin(t * 5), c["eye"])
         else:
-            pen.stroke(_arc(0, 9, 9, 6.5, math.pi * 0.2, math.pi * 0.8), 3.2, EYE)
+            pen.stroke(_arc(0, 9, 9, 6.5, math.pi * 0.2, math.pi * 0.8), 3.2, c["eye"])
 
         # thought bubble while listening / working
         if self.bub > 0.03:

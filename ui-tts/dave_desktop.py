@@ -12,6 +12,7 @@ When your program ends, Dave closes by himself.
 
 Needs:   python -m pip install PySide6
 Debug:   set the environment variable DAVE_DEBUG=1 to see every message Dave receives.
+Colors:  set_color("black") / set_color("turn green please"): white, black, green, purple, grey.
 Languages: English and Arabic. Pass the language the speech recognizer heard to on_heard(text, lang)
          and speak(text, lang); his bubbles, click lines and menu switch to it on the fly.
 Linux:   the desktop needs its "compositor" on for see-through windows (Xfce: Settings >
@@ -29,13 +30,15 @@ import sys
 import threading
 import time
 
-from .dave_strings import detect_language, normalize_lang, t
+from .dave_character import THEME_NAMES
+from .dave_strings import color_label, detect_color, detect_language, normalize_lang, t
 
 SPEAK_OWN_LINES = True        # Dave says his own greeting and click lines out loud
 SMALL_TALK_PATIENCE = 4.0     # his greeting / click lines are skipped if they cannot play within this many seconds
 WARM_DELAY = 5.0              # seconds to wait before preparing his other lines (keeps his entrance smooth)
 
 _language = "en"              # the language Dave is using right now
+_color = "white"              # the color Dave wears right now
 _proc = None
 _gone = False                 # Dave has been closed: don't bring him back uninvited
 _lock = threading.Lock()
@@ -84,6 +87,9 @@ def _read_window(proc):
 
 
 def _on_window_event(event):
+    global _color
+    if event.get("color") in THEME_NAMES:
+        _color = event["color"]                 # he changed color by himself (somebody tapped him)
     text = event.get("speak")
     if text and SPEAK_OWN_LINES:
         from . import dave_voice
@@ -166,6 +172,28 @@ def set_language(lang) -> None:
         pass
 
 
+def set_color(color) -> bool:
+    """Dave changes color: 'white' (his normal self), 'black', 'green', 'purple' or 'grey'.
+    Also accepts what the person said ('turn black', 'be green please', 'غير لونك الى الاسود'): the
+    color word in it is found for you. Returns True if a color was recognised, False if not
+    (then nothing changes). Never raises."""
+    global _color
+    try:
+        name = detect_color(color)
+        if name is None:
+            return False
+        _color = name
+        _send("color", name)
+        return True
+    except Exception:
+        return False
+
+
+def get_color() -> str:
+    """The color Dave is wearing right now."""
+    return _color
+
+
 def get_language() -> str:
     """The language Dave is using right now."""
     return _language
@@ -228,7 +256,7 @@ def say(text, seconds=3.0) -> None:
 def _make_window_class():
     from PySide6 import QtCore, QtGui, QtWidgets
     from . import dave_stage
-    from .dave_character import GREET_SECONDS
+    from .dave_character import GREET_SECONDS, THEME_NAMES
     from .dave_strings import is_rtl
     from .dave_character import ease_back as _ease_back, ease_out as _ease_out
 
@@ -409,6 +437,9 @@ def _make_window_class():
                     self.hush()
                 elif cmd == "lang":
                     self.lang = normalize_lang(msg.get("arg")) or self.lang
+                elif cmd == "color" and self.phase != "outro":     # fades to the new color at once
+                    if self.sprite.set_theme(msg.get("arg")):
+                        self.say(t("color_set", self.lang).format(name=color_label(self.sprite.theme, self.lang)), 2.2)
                 elif cmd == "say" and self.phase != "outro":     # in step with the voice: right away
                     self.handle(msg, now)
                 else:
@@ -539,7 +570,12 @@ def _make_window_class():
         def mouseReleaseEvent(self, event):
             if event.button() == Qt.MouseButton.LeftButton and self.press is not None:
                 moved = (event.globalPosition().toPoint() - self.press).manhattanLength()
-                if moved < 5 and self.bubble is None:               # a click (not a drag), and he is not busy
+                if moved < 5:                                       # a click (not a drag)
+                    names = THEME_NAMES                             # every tap: the next color
+                    nxt = names[(names.index(self.sprite.theme) + 1) % len(names)]
+                    self.sprite.set_theme(nxt)
+                    self.emit({"color": nxt})                       # so the main program knows too
+                if moved < 5 and self.bubble is None:               # ...and, if he is not busy, he says hi
                     import random
                     line = random.choice(t("click", self.lang))
                     self.say(line, 1.8)
