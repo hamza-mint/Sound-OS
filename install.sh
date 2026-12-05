@@ -108,11 +108,16 @@ echo "============================================"
 echo "  Adding Sound OS to Applications Menu..."
 echo "============================================"
 DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
-ICON_DIR="$DATA_HOME/icons/hicolor/scalable/apps"
+ICON_DIR="$DATA_HOME/icons/hicolor/128x128/apps"
 APP_DIR="$DATA_HOME/applications"
 mkdir -p "$ICON_DIR" "$APP_DIR"
-if [ -f "$ROOT/ui_tts/assets/soundos-dave.svg" ]; then
+ICON_PATH="$ROOT/ui_tts/assets/soundos-dave.png"
+if [ -f "$ICON_PATH" ]; then
+    cp "$ICON_PATH" "$ICON_DIR/soundos-dave.png"
+    ICON_PATH="$ICON_DIR/soundos-dave.png"
+elif [ -f "$ROOT/ui_tts/assets/soundos-dave.svg" ]; then
     cp "$ROOT/ui_tts/assets/soundos-dave.svg" "$ICON_DIR/soundos-dave.svg"
+    ICON_PATH="$ICON_DIR/soundos-dave.svg"
 fi
 cat > "$APP_DIR/soundos.desktop" <<EOF
 [Desktop Entry]
@@ -121,7 +126,7 @@ Name=Sound OS
 Comment=Voice control assistant (Dave) for Arabic & English
 Exec=$ROOT/.venv/bin/python $ROOT/main.py
 Path=$ROOT
-Icon=soundos-dave
+Icon=$ICON_PATH
 Terminal=false
 Categories=AudioVideo;Utility;Accessibility;
 StartupNotify=false
@@ -129,6 +134,7 @@ EOF
 chmod +x "$APP_DIR/soundos.desktop"
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$APP_DIR" >/dev/null 2>&1 || true
 command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -f -t "$DATA_HOME/icons/hicolor" >/dev/null 2>&1 || true
+command -v kbuildsycoca6 >/dev/null 2>&1 && kbuildsycoca6 --noincremental >/dev/null 2>&1 || true
 
 echo ""
 echo "============================================"
