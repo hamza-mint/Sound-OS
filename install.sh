@@ -105,12 +105,42 @@ fi
 
 echo ""
 echo "============================================"
+echo "  Adding Sound OS to Applications Menu..."
+echo "============================================"
+DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+ICON_DIR="$DATA_HOME/icons/hicolor/scalable/apps"
+APP_DIR="$DATA_HOME/applications"
+mkdir -p "$ICON_DIR" "$APP_DIR"
+if [ -f "$ROOT/ui_tts/assets/soundos-dave.svg" ]; then
+    cp "$ROOT/ui_tts/assets/soundos-dave.svg" "$ICON_DIR/soundos-dave.svg"
+fi
+cat > "$APP_DIR/soundos.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Sound OS
+Comment=Voice control assistant (Dave) for Arabic & English
+Exec=$ROOT/.venv/bin/python $ROOT/main.py
+Path=$ROOT
+Icon=soundos-dave
+Terminal=false
+Categories=AudioVideo;Utility;Accessibility;
+StartupNotify=false
+EOF
+chmod +x "$APP_DIR/soundos.desktop"
+command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$APP_DIR" >/dev/null 2>&1 || true
+command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -f -t "$DATA_HOME/icons/hicolor" >/dev/null 2>&1 || true
+
+echo ""
+echo "============================================"
 echo "  Running system check (doctor.py)..."
 echo "============================================"
 .venv/bin/python scripts/doctor.py || true
 
 echo ""
 echo "✅ Sound OS is ready!"
-echo "   Run it anytime with:"
-echo "     source .venv/bin/activate && python main.py"
+echo ""
+echo "  You have TWO ways to start Sound OS:"
+echo "    1) From your Applications Menu: look for 'Sound OS' (Dave Robot icon)"
+echo "    2) From the terminal:"
+echo "         source .venv/bin/activate && python main.py"
 echo ""

@@ -38,12 +38,31 @@ def test_safe_intents_allowed():
 
 
 def test_dangerous_intents_require_confirmation():
-    for intent in ("shutdown", "delete_file"):
-        cmd = {"intent": intent, "params": {"name": "test.txt"}, "lang": "en", "raw_text": f"do {intent}"}
-        res = check(cmd)
-        _assert_contract(res)
-        assert res["decision"] == "confirm"
-        assert res["approved"] is False
+    cmd = {"intent": "delete_file", "params": {"name": "test.txt"}, "lang": "en", "raw_text": "delete test.txt"}
+    res = check(cmd)
+    _assert_contract(res)
+    assert res["decision"] == "confirm"
+    assert res["approved"] is False
+
+
+def test_shutdown_and_blacklist_say_not_allowed():
+    res_ar = check({"intent": "shutdown", "params": {}, "lang": "ar", "raw_text": "اطفي الجهاز"})
+    _assert_contract(res_ar)
+    assert res_ar["decision"] == "block"
+    assert "مش مسموح" in res_ar["message"]
+
+    res_en = check({"intent": "shutdown", "params": {}, "lang": "en", "raw_text": "shut down"})
+    _assert_contract(res_en)
+    assert res_en["decision"] == "block"
+    assert "Not allowed" in res_en["message"]
+
+    blk_ar = check({"intent": "open_app", "params": {"app": "sudo"}, "lang": "ar", "raw_text": "افتح sudo"})
+    assert blk_ar["decision"] == "block"
+    assert "مش مسموح" in blk_ar["message"]
+
+    blk_en = check({"intent": "open_app", "params": {"app": "rm"}, "lang": "en", "raw_text": "open rm"})
+    assert blk_en["decision"] == "block"
+    assert "Not allowed" in blk_en["message"]
 
 
 def test_unknown_intent_is_blocked():
@@ -76,7 +95,7 @@ def test_path_traversal_blocked():
 
 
 def test_low_confidence_blocks_dangerous_intents():
-    cmd = {"intent": "shutdown", "params": {}, "lang": "en", "raw_text": "shut down", "confidence": 0.40}
+    cmd = {"intent": "delete_file", "params": {"name": "test.txt"}, "lang": "en", "raw_text": "delete test", "confidence": 0.40}
     res = check(cmd)
     _assert_contract(res)
     assert res["decision"] == "block"
@@ -97,7 +116,7 @@ def test_unknown_confidence_is_not_treated_as_perfect_or_as_bad():
 def test_interactive_confirmation_yes():
     safety = SafetyLayer()
     safety.cooldown_seconds = 0.1
-    cmd = {"intent": "shutdown", "params": {}, "lang": "ar", "raw_text": "اطفي الجهاز"}
+    cmd = {"intent": "delete_file", "params": {"name": "test.txt"}, "lang": "ar", "raw_text": "امسح ملف test.txt"}
     res = safety.check(cmd, listen_yes_no_fn=lambda timeout: "أيوة تمام")
     assert res["approved"] is True
     assert res["decision"] == "allow"
@@ -106,7 +125,7 @@ def test_interactive_confirmation_yes():
 def test_interactive_confirmation_no():
     safety = SafetyLayer()
     safety.cooldown_seconds = 0.1
-    cmd = {"intent": "shutdown", "params": {}, "lang": "ar", "raw_text": "اطفي الجهاز"}
+    cmd = {"intent": "delete_file", "params": {"name": "test.txt"}, "lang": "ar", "raw_text": "امسح ملف test.txt"}
     res = safety.check(cmd, listen_yes_no_fn=lambda timeout: "لا بلاش")
     assert res["approved"] is False
     assert res["decision"] == "block"
@@ -115,7 +134,7 @@ def test_interactive_confirmation_no():
 def test_cooldown_enforced():
     safety = SafetyLayer()
     safety.cooldown_seconds = 10.0
-    cmd = {"intent": "shutdown", "params": {}, "lang": "en", "raw_text": "shut down"}
+    cmd = {"intent": "delete_file", "params": {"name": "test.txt"}, "lang": "en", "raw_text": "delete test.txt"}
     res1 = safety.check(cmd, listen_yes_no_fn=lambda timeout: "yes")
     assert res1["approved"] is True
 

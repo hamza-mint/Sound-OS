@@ -19,8 +19,27 @@
     "exit_app"
   ],
   "dangerous_intents": [
-    "shutdown",
     "delete_file"
+  ],
+  "blocked_intents": [
+    "shutdown"
+  ],
+  "blocked_apps": [
+    "rm",
+    "dd",
+    "mkfs",
+    "sudo",
+    "su",
+    "bash",
+    "sh",
+    "chmod",
+    "chown",
+    "kill",
+    "pkill",
+    "reboot",
+    "poweroff",
+    "shutdown",
+    "format"
   ],
   "allowed_apps": [
     "current",

@@ -77,8 +77,10 @@ class SafetyLayer:
 
         self.safe_intents = set(self.config.get("safe_intents", []))
         self.dangerous_intents = set(self.config.get("dangerous_intents", []))
-        self.allowed_intents = self.safe_intents.union(self.dangerous_intents)
+        self.blocked_intents = set(self.config.get("blocked_intents", ["shutdown"]))
+        self.allowed_intents = self.safe_intents.union(self.dangerous_intents) - self.blocked_intents
         self.allowed_apps = set(app.lower() for app in self.config.get("allowed_apps", []))
+        self.blocked_apps = set(app.lower() for app in self.config.get("blocked_apps", []))
 
         raw_dirs = self.config.get(
             "safe_directories",
@@ -114,7 +116,12 @@ class SafetyLayer:
                 "brightness_up", "brightness_down", "create_file", "open_folder",
                 "web_search", "play_media", "send_message", "exit_app"
             ],
-            "dangerous_intents": ["shutdown", "delete_file"],
+            "dangerous_intents": ["delete_file"],
+            "blocked_intents": ["shutdown"],
+            "blocked_apps": [
+                "rm", "dd", "mkfs", "sudo", "su", "bash", "sh", "chmod",
+                "chown", "kill", "pkill", "reboot", "poweroff", "shutdown", "format"
+            ],
             "allowed_apps": [
                 "firefox", "chrome", "terminal", "files", "calculator", "editor", "vlc", "settings",
                 "google-chrome", "gnome-calculator", "kcalc", "nautilus", "thunar", "gedit",
@@ -161,8 +168,8 @@ class SafetyLayer:
             app = str(params.get("app", "")).strip().lower()
             if not app:
                 return False, f"Missing 'app' parameter for intent '{intent}'."
-            if app not in self.allowed_apps:
-                return False, f"App '{app}' is blocked (not in allowed_apps)."
+            if app in self.blocked_apps or app not in self.allowed_apps:
+                return False, f"App '{app}' is blacklisted/not allowed."
 
         # 2. فحص المسارات في أوامر الملفات والمجلدات
         elif intent in {"create_file", "delete_file", "open_folder"}:
@@ -277,13 +284,16 @@ class SafetyLayer:
             msg = "I did not understand." if lang == "en" else "مفهمتش."
             return self._reject(parsed_command, msg, "block")
 
-        if intent not in self.allowed_intents:
-            msg = f"Unauthorized intent '{intent}' (not in allowlist)."
+        if intent in self.blocked_intents or intent not in self.allowed_intents:
+            msg = "مش مسموح." if lang == "ar" else "Not allowed."
             return self._reject(parsed_command, msg, "block")
 
         # الفلتر 4: فحص سلامة البراميترز والمسارات الآمنة
         valid_params, param_msg = self._validate_params(intent, params)
         if not valid_params:
+            if intent in {"open_app", "close_app"} and "blacklisted/not allowed" in param_msg:
+                user_msg = "مش مسموح." if lang == "ar" else "Not allowed."
+                return self._reject(parsed_command, user_msg, "block")
             return self._reject(parsed_command, param_msg, "block")
 
         # الفلتر 5 و 6: إجراءات الأوامر الخطيرة (shutdown, delete_file)

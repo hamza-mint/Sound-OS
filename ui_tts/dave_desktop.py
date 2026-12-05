@@ -695,7 +695,7 @@ def _make_window_class():
 
 
 def _make_logo_icon():
-    """Draw a crisp Sound OS vector logo (squircle badge + glowing sound-wave bars) as a multi-size QIcon."""
+    """Draw Dave the Robot as a crisp multi-size QIcon for the window and system tray."""
     from PySide6 import QtCore, QtGui
     icon = QtGui.QIcon()
     for sz in (32, 64, 128):
@@ -705,28 +705,43 @@ def _make_logo_icon():
         try:
             p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
             s = float(sz)
-            pad = s * 0.06
-            rect = QtCore.QRectF(pad, pad, s - 2 * pad, s - 2 * pad)
-            grad = QtGui.QLinearGradient(0, 0, s, s)
-            grad.setColorAt(0.0, QtGui.QColor("#0f172a"))
-            grad.setColorAt(1.0, QtGui.QColor("#1d4ed8"))
-            p.setPen(QtGui.QPen(QtGui.QColor("#38bdf8"), max(1.5, s * 0.045)))
-            p.setBrush(grad)
-            p.drawRoundedRect(rect, s * 0.26, s * 0.26)
-
-            # 5 sound-wave bars in the center
-            heights = (0.24, 0.44, 0.62, 0.44, 0.24)
-            bar_w = s * 0.085
-            gap = s * 0.05
-            total_w = len(heights) * bar_w + (len(heights) - 1) * gap
-            x0 = (s - total_w) / 2.0
+            pad = s * 0.05
             p.setPen(QtCore.Qt.PenStyle.NoPen)
-            for idx, h_frac in enumerate(heights):
-                bh = s * h_frac
-                bx = x0 + idx * (bar_w + gap)
-                by = (s - bh) / 2.0
-                p.setBrush(QtGui.QColor("#38bdf8" if idx in (1, 3) else "#ffffff"))
-                p.drawRoundedRect(QtCore.QRectF(bx, by, bar_w, bh), bar_w / 2.0, bar_w / 2.0)
+            p.setBrush(QtGui.QColor("#0f172a"))
+            p.drawRoundedRect(QtCore.QRectF(pad, pad, s - 2 * pad, s - 2 * pad), s * 0.24, s * 0.24)
+
+            # Antenna
+            p.setBrush(QtGui.QColor("#cbd5e1"))
+            p.drawRoundedRect(QtCore.QRectF(s * 0.475, s * 0.125, s * 0.05, s * 0.125), s * 0.025, s * 0.025)
+            p.setBrush(QtGui.QColor("#38bdf8"))
+            p.drawEllipse(QtCore.QPointF(s * 0.50, s * 0.11), s * 0.048, s * 0.048)
+
+            # Ears
+            p.setBrush(QtGui.QColor("#cbd5e1"))
+            p.drawRoundedRect(QtCore.QRectF(s * 0.13, s * 0.42, s * 0.08, s * 0.19), s * 0.04, s * 0.04)
+            p.drawRoundedRect(QtCore.QRectF(s * 0.79, s * 0.42, s * 0.08, s * 0.19), s * 0.04, s * 0.04)
+
+            # Robot head chassis
+            p.setBrush(QtGui.QColor("#ffffff"))
+            p.drawRoundedRect(QtCore.QRectF(s * 0.19, s * 0.23, s * 0.62, s * 0.57), s * 0.18, s * 0.18)
+
+            # Dark visor screen
+            p.setBrush(QtGui.QColor("#0f172a"))
+            p.drawRoundedRect(QtCore.QRectF(s * 0.26, s * 0.33, s * 0.48, s * 0.36), s * 0.11, s * 0.11)
+
+            # Glowing cyan eyes
+            p.setBrush(QtGui.QColor("#38bdf8"))
+            p.drawEllipse(QtCore.QPointF(s * 0.38, s * 0.48), s * 0.052, s * 0.052)
+            p.drawEllipse(QtCore.QPointF(s * 0.62, s * 0.48), s * 0.052, s * 0.052)
+
+            # Happy smile
+            smile = QtGui.QPainterPath()
+            smile.moveTo(s * 0.40, s * 0.57)
+            smile.quadTo(s * 0.50, s * 0.64, s * 0.60, s * 0.57)
+            p.setPen(QtGui.QPen(QtGui.QColor("#38bdf8"), max(1.5, s * 0.032),
+                                QtCore.Qt.PenStyle.SolidLine, QtCore.Qt.PenCapStyle.RoundCap))
+            p.setBrush(QtCore.Qt.BrushStyle.NoBrush)
+            p.drawPath(smile)
         finally:
             if p.isActive():
                 p.end()

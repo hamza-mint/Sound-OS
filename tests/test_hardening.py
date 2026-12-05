@@ -70,7 +70,7 @@ def test_long_transcript_never_confirms_a_dangerous_action(garbled):
 
 def test_safety_layer_rejects_long_confirmation():
     layer = SafetyLayer()
-    cmd = {"intent": "shutdown", "params": {}, "lang": "en", "raw_text": "shut down", "confidence": 1.0}
+    cmd = {"intent": "delete_file", "params": {"name": "test.txt"}, "lang": "en", "raw_text": "delete test.txt", "confidence": 1.0}
     res = layer.check(cmd, listen_yes_no_fn=lambda timeout: "blah blah blah blah blah yes")
     assert res["decision"] == "block"
     res = SafetyLayer().check(cmd, listen_yes_no_fn=lambda timeout: "yes")
