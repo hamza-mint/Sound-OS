@@ -12,6 +12,7 @@ When your program ends, Dave closes by himself.
 
 Needs:   python -m pip install PySide6
 Debug:   set the environment variable DAVE_DEBUG=1 to see every message Dave receives.
+Outfits: set_outfit("clown") / set_outfit("put on the sombrero"): mariachi, pharaoh, clown, none.
 Colors:  set_color("black") / set_color("turn green please"): white, black, green, purple, grey.
 Languages: English and Arabic. Pass the language the speech recognizer heard to on_heard(text, lang)
          and speak(text, lang); his bubbles, click lines and menu switch to it on the fly.
@@ -31,7 +32,9 @@ import threading
 import time
 
 from .dave_character import THEME_NAMES
-from .dave_strings import color_label, detect_color, detect_language, normalize_lang, t
+from .dave_outfits import OUTFITS
+from .dave_strings import (color_label, detect_color, detect_language, detect_outfit, normalize_lang,
+                           outfit_label, outfit_line, t)
 
 SPEAK_OWN_LINES = True        # Dave says his own greeting and click lines out loud
 SMALL_TALK_PATIENCE = 4.0     # his greeting / click lines are skipped if they cannot play within this many seconds
@@ -39,6 +42,7 @@ WARM_DELAY = 5.0              # seconds to wait before preparing his other lines
 
 _language = "en"              # the language Dave is using right now
 _color = "white"              # the color Dave wears right now
+_outfit = "none"              # the outfit Dave wears right now
 _proc = None
 _gone = False                 # Dave has been closed: don't bring him back uninvited
 _lock = threading.Lock()
@@ -87,9 +91,11 @@ def _read_window(proc):
 
 
 def _on_window_event(event):
-    global _color
+    global _color, _outfit
     if event.get("color") in THEME_NAMES:
         _color = event["color"]                 # he changed color by himself (somebody tapped him)
+    if event.get("outfit") in OUTFITS:
+        _outfit = event["outfit"]               # ...or outfit (somebody used his menu)
     text = event.get("speak")
     if text and SPEAK_OWN_LINES:
         from . import dave_voice
@@ -187,6 +193,27 @@ def set_color(color) -> bool:
         return True
     except Exception:
         return False
+
+
+def set_outfit(outfit) -> bool:
+    """Dave puts on an outfit: 'mariachi', 'pharaoh', 'clown' or 'none' (takes it off). Also accepts what
+    the person said ('put on the sombrero', 'be a clown', 'لبس فرعون'): the outfit word in it is found for
+    you. Returns True if an outfit was recognised, False if not (then nothing changes). Never raises."""
+    global _outfit
+    try:
+        name = outfit if outfit in OUTFITS else detect_outfit(outfit)
+        if name is None:
+            return False
+        _outfit = name
+        _send("outfit", name)
+        return True
+    except Exception:
+        return False
+
+
+def get_outfit() -> str:
+    """The outfit Dave is wearing right now ('none' if he is dressed as himself)."""
+    return _outfit
 
 
 def get_color() -> str:
@@ -325,6 +352,13 @@ def _make_window_class():
             if b:
                 b["dur"] = min(b["dur"], time.perf_counter() - b["t0"] + 0.2)
 
+        def wear(self, name):
+            """Put an outfit on (from the menu or from the main program) and say something about it."""
+            if self.sprite.set_outfit(name):
+                line = outfit_line(self.sprite.outfit, self.lang)
+                if line:
+                    self.say(line, 2.2)
+
         # ----- events from the program that started Dave -----
         def handle(self, msg, now):
             cmd, arg = msg.get("cmd"), msg.get("arg")
@@ -440,6 +474,8 @@ def _make_window_class():
                 elif cmd == "color" and self.phase != "outro":     # fades to the new color at once
                     if self.sprite.set_theme(msg.get("arg")):
                         self.say(t("color_set", self.lang).format(name=color_label(self.sprite.theme, self.lang)), 2.2)
+                elif cmd == "outfit" and self.phase != "outro":
+                    self.wear(msg.get("arg"))
                 elif cmd == "say" and self.phase != "outro":     # in step with the voice: right away
                     self.handle(msg, now)
                 else:
@@ -479,7 +515,7 @@ def _make_window_class():
             if self.phase != "live":
                 rects = [QtCore.QRect(0, 0, SW, SH)]
             else:
-                rects = [QtCore.QRect(84, 56, 214, 206)]                      # his body
+                rects = [QtCore.QRect(84, 28, 214, 234)]                      # his body (and his hat)
                 if self.sprite.bub > 0.03:
                     rects.append(QtCore.QRect(236, 30, 130, 96))              # thinking bubble
                 if self.sprite.state == "ok":
@@ -587,9 +623,20 @@ def _make_window_class():
             if self.lang == "ar":
                 menu.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
             hi = menu.addAction(t("menu_hi", self.lang))
+            sub = menu.addMenu(t("menu_outfit", self.lang))                  # Change outfit >
+            if self.lang == "ar":
+                sub.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+            for name in OUTFITS:
+                act = sub.addAction(outfit_label(name, self.lang))
+                act.setCheckable(True)
+                act.setChecked(name == self.sprite.outfit)
+                act.setData(name)
             bye = menu.addAction(t("menu_home", self.lang))
             chosen = menu.exec(event.globalPos())
-            if chosen == hi:
+            if chosen is not None and chosen.data() in OUTFITS:
+                self.wear(chosen.data())
+                self.emit({"outfit": chosen.data()})                       # so the main program knows too
+            elif chosen == hi:
                 self.say(t("greeting", self.lang), GREET_SECONDS)
                 self.emit({"speak": t("greeting", self.lang), "lang": self.lang})
             elif chosen == bye:

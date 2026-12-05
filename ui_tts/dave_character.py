@@ -11,6 +11,8 @@ While he speaks his mouth follows the voice: call set_mouth(level) with 0.0 - 1.
 import math
 import time
 
+from . import dave_outfits
+
 # ---------- Settings (tweak freely) ----------
 GREETING = "Hi, I'm Dave!\nHow can I help?"   # speech bubble when he arrives ("" = off)
 GREET_SECONDS = 4.0          # how long it stays
@@ -44,6 +46,10 @@ THEMES = {
                    mouth_out=(5, 9, 34), mouth_in=(60, 110, 230), accent=(160, 120, 255)),
     "grey": dict(body=(152, 160, 164), body2=(104, 112, 118), face=(176, 232, 208), eye=(22, 56, 48), blush=(240, 150, 170),
                  mouth_out=(22, 56, 48), mouth_in=(40, 120, 96), accent=(60, 200, 140)),
+    "pink": dict(body=(255, 84, 166), body2=(206, 42, 116), face=(255, 216, 233), eye=(112, 18, 68), blush=(255, 122, 172),
+                 mouth_out=(112, 18, 68), mouth_in=(226, 58, 130), accent=(255, 70, 160)),
+    "graphite": dict(body=(32, 33, 39), body2=(14, 14, 19), face=(146, 150, 158), eye=(22, 24, 30), blush=(176, 150, 158),
+                     mouth_out=(22, 24, 30), mouth_in=(84, 88, 98), accent=(196, 202, 214)),
 }
 THEME_NAMES = tuple(THEMES)
 THEME_SPEED = 7.0            # how fast he changes color (bigger = faster)
@@ -92,6 +98,7 @@ class Character:
         self.last_t, self.dt = None, 1 / 60
         self.bub = 0.0                                   # thought bubble size 0..1
         self.theme = "white"                             # which color he wears
+        self.outfit, self.outfit_t = "none", -10.0       # what he wears, and when he put it on
         self._cf = {k: tuple(float(x) for x in v) for k, v in THEMES["white"].items()}   # colors right now
         self.colors = dict(THEMES["white"])              # the same, as whole numbers for the pen
         self.talk, self.talk_target, self.talk_t = 0.0, 0.0, -10.0     # how open his mouth is
@@ -113,6 +120,16 @@ class Character:
         if name not in THEMES:
             return False
         self.theme = name
+        return True
+
+    def set_outfit(self, name):
+        """Put on an outfit: 'none', 'mariachi', 'pharaoh' or 'clown'. It pops on with a little bounce.
+        Returns False (and changes nothing) for a name that does not exist."""
+        name = str(name or "").strip().lower()
+        if name not in dave_outfits.OUTFITS:
+            return False
+        if name != self.outfit:
+            self.outfit, self.outfit_t = name, time.perf_counter()
         return True
 
     def _fade_colors(self):
@@ -210,12 +227,26 @@ class Character:
         pen.stroke([(242, 204), (rhx, rhy)], 15, c["body2"])
         pen.ell(210, 210, 40, 33, c["body2"])
         pen.ell(210, 207, 40, 32, c["body"])
-        pen.ell(210, 212, 15, 11, c["face"])
-        glow = 0.55 + 0.45 * math.sin(t * 3)
-        pen.ell(210, 212, 6.5, 6.5, accent + (int(130 + 125 * glow),))
+
+        outfit = self.outfit
+        pop = ease_back((time.perf_counter() - self.outfit_t) / 0.4)      # 0 -> 1 with a little overshoot
+        body_args = dict(ox=dx + hx_ * 0.3 + off[0], oy=hy_ * 0.5 + off[1])
+        if outfit in dave_outfits.BODY:                                    # poncho / collar / suit
+            pen.set(**body_args, px=210, py=200, sx=pop, sy=pop)
+            dave_outfits.BODY[outfit](pen, c["body"], c["body2"], t, ((lhx, lhy), (rhx, rhy)))
+            pen.set(**body_args)
+        if outfit not in dave_outfits.HIDES_CHEST:
+            pen.ell(210, 212, 15, 11, c["face"])
+            glow = 0.55 + 0.45 * math.sin(t * 3)
+            pen.ell(210, 212, 6.5, 6.5, accent + (int(130 + 125 * glow),))
 
         # head (tilts around the neck)
-        pen.set(ox=HX + dx + hx_ + off[0], oy=HY + hy_ + off[1], rot=rot, px=0, py=50)
+        head_args = dict(ox=HX + dx + hx_ + off[0], oy=HY + hy_ + off[1], rot=rot, px=0, py=50)
+        pen.set(**head_args)
+        if outfit in dave_outfits.BACK:                                    # the clown wig, behind the head
+            pen.set(**head_args, sx=pop, sy=pop)
+            dave_outfits.BACK[outfit](pen, c["body"], c["body2"], t)
+            pen.set(**head_args)
         pen.ell(-66, 4, 9, 17, c["body2"])                      # ears
         pen.ell(66, 4, 9, 17, c["body2"])
 
@@ -227,10 +258,23 @@ class Character:
             ax = 0
         elif fail:
             ax, ay = -13, -62
-        pen.stroke([(0, -42), (ax * 0.5, -58), (ax, ay + 4)], 4, c["body2"])
-        pulse = min(1.0, 0.6 + 0.4 * math.sin(t * (7 if thinking else 3)) + 0.5 * talk)
-        pen.ell(ax, ay, 15, 15, accent + (int(70 * pulse),))
-        pen.ell(ax, ay, 8, 8, _mix(accent, WHITE, 0.25 * pulse) if thinking else accent)
+        hat_top = dave_outfits.HAT_TOP.get(outfit)
+        if hat_top is not None:                              # a hat: the antenna comes out of its top, drawn later
+            hat_top = -42 + (hat_top + 42) * min(1.0, pop)
+            ay = hat_top - 14 + (ay + 74)
+            base = hat_top + 3
+            bx = dave_outfits.HAT_X.get(outfit, 0) * min(1.0, pop)
+        else:
+            base, bx = -42, 0.0
+
+        def antenna():
+            pen.stroke([(bx, base), (bx + ax * 0.5, (base + ay) / 2 - 2), (bx + ax, ay + 4)], 4, c["body2"])
+            pulse = min(1.0, 0.6 + 0.4 * math.sin(t * (7 if thinking else 3)) + 0.5 * talk)
+            pen.ell(bx + ax, ay, 15, 15, accent + (int(70 * pulse),))
+            pen.ell(bx + ax, ay, 8, 8, _mix(accent, WHITE, 0.25 * pulse) if thinking else accent)
+
+        if hat_top is None:
+            antenna()
 
         pen.rrect(-62, -46, 62, 48, 42, c["body2"])              # head
         pen.rrect(-62, -48, 62, 44, 42, c["body"])
@@ -281,6 +325,13 @@ class Character:
             pen.ell(lx * 0.5, 15, 3.6, 4.2 + 0.8 * math.sin(t * 5), c["eye"])
         else:
             pen.stroke(_arc(0, 9, 9, 6.5, math.pi * 0.2, math.pi * 0.8), 3.2, c["eye"])
+
+        if outfit in dave_outfits.FRONT:                                    # hat / headdress / clown nose
+            pen.set(**head_args, sx=pop, sy=pop)
+            dave_outfits.FRONT[outfit](pen, c["body"], c["body2"], t)
+            pen.set(**head_args)
+        if hat_top is not None:
+            antenna()
 
         # thought bubble while listening / working
         if self.bub > 0.03:
