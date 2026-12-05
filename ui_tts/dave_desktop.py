@@ -27,7 +27,10 @@ import sys
 import threading
 import time
 
-from .dave_strings import detect_language, is_rtl, normalize_lang, t
+from .dave_character import THEME_NAMES
+from .dave_outfits import OUTFITS
+from .dave_strings import (color_label, detect_color, detect_language, detect_outfit, is_rtl,
+                           normalize_lang, outfit_label, outfit_line, t)
 
 SPEAK_OWN_LINES = True        # Dave says his own greeting and click lines out loud
 CLICK_LINES = t("click", "en")
@@ -35,6 +38,8 @@ SMALL_TALK_PATIENCE = 4.0     # greeting / click lines skipped if they cannot pl
 WARM_DELAY = 5.0              # wait before warming secondary lines so entrance animation stays smooth
 
 _language = "en"
+_color = "white"
+_outfit = "none"
 _proc = None
 _gone = False                 # Dave has been closed: don't bring him back uninvited
 _lock = threading.Lock()
@@ -88,6 +93,11 @@ def _read_window(proc):
 
 
 def _on_window_event(event):
+    global _color, _outfit
+    if event.get("color") in THEME_NAMES:
+        _color = event["color"]
+    if event.get("outfit") in OUTFITS:
+        _outfit = event["outfit"]
     if event.get("quit_app"):
         import signal
         try:
@@ -177,6 +187,44 @@ def set_language(lang) -> None:
 def get_language() -> str:
     """The language Dave is using right now."""
     return _language
+
+
+def set_color(color) -> bool:
+    """Switch Dave's color ('white', 'black', 'green', 'purple', 'grey', 'pink', 'graphite'). Never raises."""
+    global _color
+    try:
+        name = detect_color(color)
+        if name is None:
+            return False
+        _color = name
+        _send("color", name)
+        return True
+    except Exception:
+        return False
+
+
+def get_color() -> str:
+    """The color Dave is wearing right now."""
+    return _color
+
+
+def set_outfit(outfit) -> bool:
+    """Put an outfit on Dave ('mariachi', 'pharaoh', 'clown', 'none', ...). Never raises."""
+    global _outfit
+    try:
+        name = outfit if outfit in OUTFITS else detect_outfit(outfit)
+        if name is None:
+            return False
+        _outfit = name
+        _send("outfit", name)
+        return True
+    except Exception:
+        return False
+
+
+def get_outfit() -> str:
+    """The outfit Dave is wearing right now ('none' if default)."""
+    return _outfit
 
 
 def on_heard(text, lang=None) -> None:
@@ -299,6 +347,13 @@ def _make_window_class():
             text = text if len(text) <= 70 else text[:67] + "..."
             self.bubble = {"text": text, "t0": time.perf_counter(), "dur": float(seconds)}
 
+        def wear(self, name):
+            """Put an outfit on (from the menu or from the main program) and say something about it."""
+            if self.sprite.set_outfit(name):
+                line = outfit_line(self.sprite.outfit, self.lang)
+                if line:
+                    self.say(line, 2.2)
+
         def hush(self):
             b = self.bubble
             if b:
@@ -410,6 +465,11 @@ def _make_window_class():
                     self.hush()
                 elif cmd == "lang":
                     self.lang = normalize_lang(msg.get("arg")) or self.lang
+                elif cmd == "color" and self.phase != "outro":
+                    if self.sprite.set_theme(msg.get("arg")):
+                        self.say(t("color_set", self.lang).format(name=color_label(self.sprite.theme, self.lang)), 2.2)
+                elif cmd == "outfit" and self.phase != "outro":
+                    self.wear(msg.get("arg"))
                 elif cmd == "llm":                             # status symbol: right away, never queued
                     self.llm_state = str(msg.get("arg") or "off")
                 elif cmd == "say" and self.phase != "outro":     # in step with the voice: right away
@@ -578,11 +638,16 @@ def _make_window_class():
                     self.setCursor(Qt.CursorShape.ArrowCursor)
                 except Exception:
                     pass
-                if not getattr(self, "is_dragging", False) and self.press is not None and self.bubble is None:
-                    import random
-                    line = random.choice(t("click", self.lang))
-                    self.say(line, 1.8)
-                    self.emit({"speak": line, "lang": self.lang})
+                if not getattr(self, "is_dragging", False) and self.press is not None:
+                    names = THEME_NAMES
+                    nxt = names[(names.index(self.sprite.theme) + 1) % len(names)]
+                    self.sprite.set_theme(nxt)
+                    self.emit({"color": nxt})
+                    if self.bubble is None:
+                        import random
+                        line = random.choice(t("click", self.lang))
+                        self.say(line, 1.8)
+                        self.emit({"speak": line, "lang": self.lang})
                 self.press = self.drag = None
                 self.is_dragging = False
 
@@ -603,11 +668,20 @@ def _make_window_class():
         def contextMenuEvent(self, event):
             menu = QtWidgets.QMenu(self)
             hi = menu.addAction("Say hi")
+            sub = menu.addMenu("Change outfit")
+            for name in OUTFITS:
+                act = sub.addAction(outfit_label(name, self.lang))
+                act.setCheckable(True)
+                act.setChecked(name == self.sprite.outfit)
+                act.setData(name)
             hide_act = menu.addAction("Hide to background")
             menu.addSeparator()
             quit_act = menu.addAction("Quit Sound OS")
             chosen = menu.exec(event.globalPos())
-            if chosen == hi:
+            if chosen is not None and chosen.data() in OUTFITS:
+                self.wear(chosen.data())
+                self.emit({"outfit": chosen.data()})
+            elif chosen == hi:
                 greet = t("greeting", self.lang)
                 self.say(greet, GREET_SECONDS)
                 self.emit({"speak": greet, "lang": self.lang})

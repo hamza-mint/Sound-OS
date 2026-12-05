@@ -225,6 +225,10 @@ try:
         hush,
         set_level,
         set_mouth,
+        set_color,
+        get_color,
+        set_outfit,
+        get_outfit,
     )
 except Exception:
     def stop() -> None:
@@ -261,4 +265,9 @@ __all__ = [
     "hush",
     "set_level",
     "set_mouth",
+    "set_language",
+    "set_color",
+    "get_color",
+    "set_outfit",
+    "get_outfit",
 ]
