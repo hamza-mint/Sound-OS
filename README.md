@@ -1,6 +1,27 @@
-# Sound OS 🎙️💻
+<p align="center">
+  <img src="docs/images/banner.png" alt="Sound OS Banner" width="100%">
+</p>
 
-> **Control your Linux PC with your voice — in Egyptian Arabic or English. Fast, private, and works offline.**
+<p align="center">
+  <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python">
+  <img src="https://img.shields.io/badge/Linux-X11%20%7C%20Wayland-FCC624?style=for-the-badge&logo=linux&logoColor=black" alt="Linux">
+  <img src="https://img.shields.io/badge/Languages-Arabic%20%26%20English-0ea5e9?style=for-the-badge" alt="Languages">
+  <img src="https://img.shields.io/badge/Tests-928%20Passed-10b981?style=for-the-badge" alt="Tests">
+</p>
+
+<p align="center">
+  <strong>Control your Linux PC with your voice — in Egyptian Arabic or English. Fast, private, and works offline.</strong>
+</p>
+
+---
+
+## 🤖 Meet Dave (Your Animated Assistant)
+
+<p align="center">
+  <img src="docs/images/dave_showcase.png" alt="Dave Themes and Outfits" width="100%">
+</p>
+
+> **Left-click Dave** to cycle through 7 color themes (`white`, `black`, `green`, `purple`, `grey`, `pink`, `graphite`) • **Right-click** to switch outfits (`Pharaoh`, `Mariachi`, `Clown`, `Santa`, `Noir`, `Suit`, `Legend`), hide the terminal, or quit.
 
 ---
 
