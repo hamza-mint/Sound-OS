@@ -1,4 +1,4 @@
-"""Runs every row of testdata/phrases.csv through the parser (owner: Kareem).
+"""Runs every row of tests/data/phrases.csv through the parser (owner: Kareem).
 Add rows to the CSV - no code change needed.  Run: pytest -q"""
 import csv
 import pathlib
@@ -8,7 +8,7 @@ import pytest
 from intent_parser import parse
 from intent_parser.normalize import normalize as N
 
-CSV = pathlib.Path(__file__).resolve().parent.parent / "testdata" / "phrases.csv"
+CSV = pathlib.Path(__file__).resolve().parent / "data" / "phrases.csv"
 ROWS = list(csv.DictReader(open(CSV, encoding="utf-8")))
 EXACT = {"app"}                   # must match exactly; folder (if canonical) too; free text (query/name/other folder) must contain
 CANONICAL_FOLDERS = {"home", "downloads", "documents", "desktop", "pictures", "music", "videos"}

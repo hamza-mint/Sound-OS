@@ -249,7 +249,7 @@ try:
     print(f"  🎤 Microphone detected: {name} ({ch}ch, {sr} Hz) — Ready!")
 except Exception as exc:
     print(f"  ⚠️  No default microphone detected ({exc}).")
-    print("     Plug in a microphone and test later with: python check_mic.py")
+    print("     Plug in a microphone and test later with: python scripts/check_mic.py")
 PYEOF
 
 # 6) Add Applications Menu Entry

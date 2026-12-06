@@ -51,7 +51,7 @@ def llm_only(rows):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--csv", default=str(ROOT / "testdata" / "holdout.csv"))
+    ap.add_argument("--csv", default=str(ROOT / "tests" / "data" / "holdout.csv"))
     ap.add_argument("--llm-only", action="store_true",
                     help="ask ONLY the LLM about every row (no rules, no cue gate): measures the prompt itself. Slow.")
     a = ap.parse_args()

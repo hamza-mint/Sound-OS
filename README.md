@@ -160,8 +160,8 @@ Only the **short text** of an unrecognized command is sent (never your voice/aud
 
 If your mic or audio isn't working properly, run:
 ```bash
-python scripts/doctor.py   # Checks system tools, voices, and setup
-python check_mic.py        # Tests your microphone input
+python scripts/doctor.py     # Checks system tools, voices, and setup
+python scripts/check_mic.py  # Tests your microphone input
 ```
 
 ---

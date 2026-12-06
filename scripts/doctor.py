@@ -141,7 +141,7 @@ def check_microphone(skip):
         if not mic.open():
             show("FAIL", "no microphone could be opened",
                  "VM: Settings -> Sound Card/Audio -> enable 'Connect at power on' and allow the mic in Windows "
-                 "Privacy settings. Then run: python check_mic.py")
+                 "Privacy settings. Then run: python scripts/check_mic.py")
             return
         levels = []
         for _ in range(33):                                   # ~1 second
@@ -151,7 +151,7 @@ def check_microphone(skip):
                 levels.append(float(np.sqrt(np.mean(x ** 2))))
         mic.close()
         if not levels:
-            show("FAIL", "microphone opened but gave no audio", "python check_mic.py --device <id>")
+            show("FAIL", "microphone opened but gave no audio", "python scripts/check_mic.py --device <id>")
             return
         peak, avg = max(levels), sum(levels) / len(levels)
         show("OK", f"microphone works (backend: {getattr(mic, 'backend', 'auto')}, 16 kHz after conversion)")
@@ -161,7 +161,7 @@ def check_microphone(skip):
         else:
             print(f"  ℹ️  room noise level: avg {avg:.0f}, peak {peak:.0f} (speak louder than this)")
     except Exception as exc:
-        show("FAIL", f"microphone test crashed: {exc}", "python check_mic.py")
+        show("FAIL", f"microphone test crashed: {exc}", "python scripts/check_mic.py")
     finally:
         try:
             mic.close()
