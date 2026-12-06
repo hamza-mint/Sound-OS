@@ -15,41 +15,11 @@
 
 ---
 
-## 🤖 Meet Dave (Your Animated Assistant)
-
-<p align="center">
-  <img src="docs/images/dave_showcase.png" alt="Dave Themes and Outfits" width="100%">
-</p>
-
-> **Left-click Dave** to cycle through 7 color themes (`white`, `black`, `green`, `purple`, `grey`, `pink`, `graphite`) • **Right-click** to switch outfits (`Pharaoh`, `Mariachi`, `Clown`, `Santa`, `Noir`, `Suit`, `Legend`), hide the terminal, or quit.
-
----
-
 ## 🗺️ How Sound OS Works (Project Map)
 
-When you speak a command, it flows cleanly from your microphone to Dave's action and voice reply:
-
-```mermaid
-flowchart LR
-    A["Microphone 16 kHz"] --> B["Wake Word - Hey Dave"]
-    B --> C["Speech-to-Text - faster-whisper"]
-    C --> D["Intent Parser - Rules + Fuzzy + AI"]
-    D --> E{"Safety Layer"}
-    E -->|allow| F["Executor - Linux Action"]
-    E -->|confirm| G["Ask Yes or No"]
-    G -->|yes| F
-    E -->|block| H["Dave UI and Voice Reply"]
-    F --> H
-
-    style A fill:#0f172a,stroke:#38bdf8,color:#f8fafc
-    style B fill:#0f172a,stroke:#38bdf8,color:#f8fafc
-    style C fill:#1e293b,stroke:#60a5fa,color:#f8fafc
-    style D fill:#1e293b,stroke:#a78bfa,color:#f8fafc
-    style E fill:#1e293b,stroke:#f59e0b,color:#fef3c7
-    style F fill:#064e3b,stroke:#10b981,color:#ecfdf5
-    style G fill:#78350f,stroke:#f59e0b,color:#fef3c7
-    style H fill:#1e3a8a,stroke:#38bdf8,color:#f8fafc
-```
+<p align="center">
+  <img src="docs/images/architecture.png" alt="Sound OS Voice Pipeline Architecture" width="100%">
+</p>
 
 | Folder / File | What It Does |
 |---|---|
