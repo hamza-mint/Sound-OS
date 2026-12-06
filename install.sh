@@ -65,18 +65,35 @@ echo ""
 echo "[1/6] Installing system packages..."
 if command -v apt-get >/dev/null 2>&1; then
     sudo apt-get update -qq
-    sudo apt-get install -y python3 python3-venv python3-pip libportaudio2 alsa-utils espeak-ng xdotool wmctrl libnotify-bin pulseaudio-utils
+    sudo apt-get install -y python3 python3-venv python3-pip libportaudio2 alsa-utils espeak-ng xdotool wmctrl libnotify-bin pulseaudio-utils pkg-config libavformat-dev libavcodec-dev libavdevice-dev libavutil-dev libavfilter-dev libswscale-dev libswresample-dev
 elif command -v dnf >/dev/null 2>&1; then
-    sudo dnf install -y python3 python3-pip portaudio alsa-utils espeak-ng xdotool wmctrl libnotify pulseaudio-utils
+    sudo dnf install -y python3 python3-pip portaudio alsa-utils espeak-ng xdotool wmctrl libnotify pulseaudio-utils pkgconf-pkg-config
+    sudo dnf install -y ffmpeg-free-devel >/dev/null 2>&1 || true
 else
     echo "Unsupported package manager. Please install: python3, portaudio, alsa-utils, espeak-ng, xdotool, wmctrl."
 fi
 
-# 2) Python virtual environment + dependencies
+# 2) Python virtual environment + dependencies (prefer 3.10-3.14 so prebuilt wheels like `av` work cleanly)
 echo ""
 echo "[2/6] Setting up Python virtual environment (.venv)..."
+PY_BIN=""
+for candidate in python3.12 python3.13 python3.14 python3.11 python3.10 python3; do
+    if command -v "$candidate" >/dev/null 2>&1; then
+        PY_BIN="$candidate"
+        break
+    fi
+done
+echo "  Using Python: $($PY_BIN --version)"
+if [ -d ".venv" ]; then
+    VENV_VER="$(.venv/bin/python -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")' 2>/dev/null || echo '')"
+    TARGET_VER="$($PY_BIN -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
+    if [ "$VENV_VER" != "$TARGET_VER" ]; then
+        echo "  Recreating .venv with Python $TARGET_VER (was $VENV_VER)..."
+        rm -rf .venv
+    fi
+fi
 if [ ! -d ".venv" ]; then
-    python3 -m venv .venv
+    "$PY_BIN" -m venv .venv
 fi
 .venv/bin/python -m pip install --upgrade pip -q
 .venv/bin/pip install -r requirements.txt
