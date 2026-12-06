@@ -140,9 +140,9 @@ fi
 install_sys_pkgs() {
     if command -v apt-get >/dev/null 2>&1; then
         sudo apt-get update -qq
-        sudo apt-get install -y python3 python3-venv python3-pip libportaudio2 alsa-utils espeak-ng xdotool wmctrl libnotify-bin pulseaudio-utils pkg-config libavformat-dev libavcodec-dev libavdevice-dev libavutil-dev libavfilter-dev libswscale-dev libswresample-dev
+        sudo apt-get install -y python3 python3-venv python3-pip libportaudio2 alsa-utils espeak-ng xdotool wmctrl libnotify-bin pulseaudio-utils pkg-config libavformat-dev libavcodec-dev libavdevice-dev libavutil-dev libavfilter-dev libswscale-dev libswresample-dev libxcb-xinerama0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-shape0 libxkbcommon-x11-0
     elif command -v dnf >/dev/null 2>&1; then
-        sudo dnf install -y python3 python3-pip portaudio alsa-utils espeak-ng xdotool wmctrl libnotify pulseaudio-utils pkgconf-pkg-config
+        sudo dnf install -y python3 python3-pip portaudio alsa-utils espeak-ng xdotool wmctrl libnotify pulseaudio-utils pkgconf-pkg-config libxcb xcb-util-wm xcb-util-image xcb-util-keysyms xcb-util-renderutil libxkbcommon-x11
         sudo dnf install -y ffmpeg-free-devel || true
     fi
 }
@@ -173,7 +173,7 @@ setup_python_env() {
 }
 run_step "[2/6] Setting up Python environment & packages" setup_python_env
 
-# 3) Piper TTS voices (English + Arabic)
+# 3) Piper TTS voices (English + Arabic) & optional SILMA environment
 download_voices() {
     mkdir -p piper-voices
     for voice in en_US-lessac-medium ar_JO-kareem-medium; do
@@ -181,8 +181,29 @@ download_voices() {
             .venv/bin/python -m piper.download_voices --data-dir piper-voices "${voice}"
         fi
     done
+
+    # If external SILMA worker folder exists (~/silma-tts/silma_worker.py), set up its Python 3.12 venv & deps
+    local silma_dir="${SILMA_DIR:-$HOME/silma-tts}"
+    if [ -f "$silma_dir/silma_worker.py" ]; then
+        local silma_py=""
+        for candidate in python3.12 python3.11 python3.13 python3.14 python3; do
+            if command -v "$candidate" >/dev/null 2>&1; then
+                silma_py="$candidate"
+                break
+            fi
+        done
+        if [ ! -d "$silma_dir/.venv" ]; then
+            "$silma_py" -m venv "$silma_dir/.venv"
+        fi
+        "$silma_dir/.venv/bin/python" -m pip install --upgrade pip -q
+        if [ -f "$silma_dir/requirements.txt" ]; then
+            "$silma_dir/.venv/bin/pip" install --prefer-binary -r "$silma_dir/requirements.txt"
+        else
+            "$silma_dir/.venv/bin/pip" install --prefer-binary torch transformers soundfile numpy scipy
+        fi
+    fi
 }
-run_step "[3/6] Installing English & Arabic voices" download_voices
+run_step "[3/6] Installing English & Arabic voices (Piper / SILMA)" download_voices
 
 # 4) Configure .env & AI mode
 configure_ai() {
