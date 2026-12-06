@@ -63,14 +63,22 @@ git clone https://github.com/hamza-mint/Sound-OS.git
 cd Sound-OS
 ./install.sh
 ```
-This installs all system tools, Python packages, English & Arabic voices, and creates your `.env` settings file automatically.  
-*(It will ask if you want to install **Ollama** for offline AI — press `n` if you want to skip it for now.)*
+The installer automatically handles everything for you:
+1. Installs system tools, Python packages, and **English & Arabic voices**.
+2. Lets you pick your AI mode right in the terminal:
+   * **`1` Local LLM (Ollama):** auto-connects if Ollama is already on your PC, or installs it for you.
+   * **`2` Free Cloud API Key:** paste your Groq / Gemini / OpenRouter key and it saves `.env` for you.
+   * **`3` Built-in Rules Only:** fastest, zero extra downloads.
+3. **Detects your microphone** and confirms it's ready (`🎤 Microphone detected: ...`).
+4. Adds **Sound OS** (with Dave's robot icon) to your **Applications Menu**.
 
-### Step 2: Start Sound OS
-```bash
-source .venv/bin/activate
-python main.py
-```
+### Step 2: Start Sound OS (2 Easy Ways)
+* **From your Applications Menu:** Open your app menu and click **Sound OS** 🤖.
+* **Or from the terminal:**
+  ```bash
+  source .venv/bin/activate
+  python main.py
+  ```
 
 ### Step 3: Talk to Dave
 Say **"Hey Dave"** or **"ديف"** (or press **Enter**), wait for **"Yes?"**, then say any command:
