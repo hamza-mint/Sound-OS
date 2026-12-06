@@ -31,14 +31,14 @@ When you speak a command, it flows cleanly from your microphone to Dave's action
 
 ```mermaid
 flowchart LR
-    A["🎙️ Microphone<br/>16 kHz Audio"] --> B["🔔 Wake Word<br/>Hey Dave / ديف"]
-    B --> C["🗣️ Speech-to-Text<br/>faster-whisper (Offline)"]
-    C --> D["🧠 Intent Parser<br/>Rules + Fuzzy + Optional AI"]
-    D --> E{"🛡️ Safety Layer<br/>Allowlist & Sandbox"}
-    E -- "allow" --> F["⚡ Executor<br/>Linux Action"]
-    E -- "confirm (delete)" --> G["❓ Ask Yes / No"]
-    G -- "yes" --> F
-    E -- "block (shutdown / unknown)" --> H["🤖 Dave UI & Voice<br/>AR / EN Reply"]
+    A["Microphone 16 kHz"] --> B["Wake Word - Hey Dave"]
+    B --> C["Speech-to-Text - faster-whisper"]
+    C --> D["Intent Parser - Rules + Fuzzy + AI"]
+    D --> E{"Safety Layer"}
+    E -->|allow| F["Executor - Linux Action"]
+    E -->|confirm| G["Ask Yes or No"]
+    G -->|yes| F
+    E -->|block| H["Dave UI and Voice Reply"]
     F --> H
 
     style A fill:#0f172a,stroke:#38bdf8,color:#f8fafc
