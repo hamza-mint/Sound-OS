@@ -320,7 +320,7 @@ def _try_focus_window(proc_name: str) -> bool:
                      f"global.get_window_actors().find(w => w.get_meta_window().get_wm_class().includes('{proc_name}'))?.get_meta_window().activate(global.get_current_time())"],
                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=0.5
                 )
-                if res.returncode == 0:
+                if res.returncode == 0 and res.stdout.strip().startswith("(true"):
                     return True
             except (subprocess.TimeoutExpired, OSError, subprocess.SubprocessError):
                 pass
@@ -371,15 +371,13 @@ def launch_app(app_config: Dict[str, Any]) -> Tuple[bool, str]:
         if _try_focus_window(proc_name):
             return True, f"Focused running {proc_name}."
 
-        # If process is already running in background, check fallbacks to focus or report already running
+        # If process is already running in background, try its fallback window classes
         if shutil.which("pgrep"):
             ok, _ = _run_subcommand(["pgrep", "-x", proc_name])
             if ok:
                 for alias in app_config.get("process_fallbacks", []):
                     if _try_focus_window(alias):
                         return True, f"Focused running {proc_name}."
-                # App process exists: avoid spawning multiple redundant instances
-                return True, f"{proc_name} is already open and running."
 
     # Try primary cmd
     cmd = app_config.get("cmd", [])

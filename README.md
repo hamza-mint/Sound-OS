@@ -175,9 +175,9 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 # Ubuntu/Debian:
-sudo apt update && sudo apt install libportaudio2 alsa-utils espeak-ng xdotool wmctrl libnotify-bin pulseaudio-utils
+sudo apt update && sudo apt install libportaudio2 alsa-utils espeak-ng xdotool wmctrl libnotify-bin pulseaudio-utils libxcb-cursor0 libxcb-xinerama0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-shape0 libxkbcommon-x11-0
 # Fedora:
-sudo dnf install portaudio alsa-utils espeak-ng xdotool wmctrl libnotify pulseaudio-utils
+sudo dnf install portaudio alsa-utils espeak-ng xdotool wmctrl libnotify pulseaudio-utils libxcb xcb-util-cursor xcb-util-wm xcb-util-image xcb-util-keysyms xcb-util-renderutil libxkbcommon-x11
 # Voices:
 python -m piper.download_voices --data-dir piper-voices en_US-lessac-medium
 python -m piper.download_voices --data-dir piper-voices ar_JO-kareem-medium

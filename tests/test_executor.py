@@ -539,3 +539,29 @@ def test_open_website_uses_firefox_and_formats_message(monkeypatch):
     assert dry_res["success"] is True
     assert "facebook.com" in dry_res["message"]
     assert "Firefox" in dry_res["message"]
+
+
+def test_gnome_wayland_shell_eval_false_does_not_claim_focused(monkeypatch):
+    import subprocess
+    from executor import actions
+
+    monkeypatch.setattr(actions, "_is_wayland", lambda: True)
+    monkeypatch.setattr(actions, "_get_wayland_compositor", lambda: "gnome")
+    monkeypatch.setattr(actions.shutil, "which", lambda cmd: "/usr/bin/" + cmd)
+
+    class FakeProc:
+        returncode = 0
+        stdout = "(false, '')\n"
+
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: FakeProc())
+    assert actions._try_focus_window("firefox") is False
+
+
+def test_dave_voice_in_memory_cache_returns_valid_wav_path():
+    import os
+    from ui_tts import dave_voice
+
+    r1 = dave_voice.render("Done!", "en")
+    r2 = dave_voice.render("Done!", "en")
+    assert r1 is not None and r2 is not None
+    assert isinstance(r2[0], str) and os.path.isfile(r2[0])

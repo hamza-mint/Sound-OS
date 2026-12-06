@@ -394,13 +394,18 @@ def render(text, lang="en", gen=None):
         return None
     settings = _settings(lang)
 
-    # Try in-memory cache first (fastest - bypasses disk I/O)
+    path = _cache_path(text, voice_name, settings)
+    # Try in-memory cache first (fastest - bypasses synthesis), always returning a valid WAV path
     cache_key = _render_cache_key(text, voice_name, settings)
     cached = _in_memory_cache_get(cache_key)
     if cached is not None:
-        return None, cached[0], cached[1]  # path=None signals in-memory hit
+        samples, rate = cached
+        if not os.path.isfile(path):
+            tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
+            _write_wav(tmp, samples, rate)
+            os.replace(tmp, path)
+        return path, samples, rate
 
-    path = _cache_path(text, voice_name, settings)
     with _key_lock(path):                       # the same phrase is only ever made once at a time
         if os.path.isfile(path):
             x, rate = _read_wav(path)
@@ -618,8 +623,10 @@ def _run_worker():
                     while time.perf_counter() < end and gen == _gen:
                         time.sleep(0.05)
         except Exception as e:
-            _warn("fail", f"Could not speak ({type(e).__name__}: {e}). "
-                          "Is piper-tts installed?  python -m pip install piper-tts")
+            hint = "  Is piper-tts installed?  python -m pip install piper-tts" if (
+                isinstance(e, (ImportError, ModuleNotFoundError)) or "piper" in str(e).lower()
+            ) else ""
+            _warn("fail", f"Could not speak ({type(e).__name__}: {e}).{hint}")
         finally:
             with _lock:
                 _pending -= 1
