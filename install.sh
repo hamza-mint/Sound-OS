@@ -96,7 +96,7 @@ if [ ! -d ".venv" ]; then
     "$PY_BIN" -m venv .venv
 fi
 .venv/bin/python -m pip install --upgrade pip -q
-.venv/bin/pip install -r requirements.txt
+.venv/bin/pip install --prefer-binary -r requirements.txt
 
 # 3) Piper TTS voices (English + Arabic)
 echo ""
