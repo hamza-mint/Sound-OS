@@ -27,30 +27,39 @@
 
 ## 🗺️ How Sound OS Works (Project Map)
 
-When you speak a command, it flows through 6 simple stages:
+When you speak a command, it flows cleanly from your microphone to Dave's action and voice reply:
 
-```text
-🎙️ Microphone  ──▶  🔔 Wake Word ("Hey Dave" / "ديف")
-                         │
-                         ▼
-🗣️ Speech-to-Text (Whisper, offline)  ──▶  🧠 Intent Parser (Rules + Optional AI)
-                                                   │
-                                                   ▼
-🤖 Dave UI & Voice Reply  ◀──  ⚡ Executor  ◀──  🛡️ Safety Check
+```mermaid
+flowchart LR
+    A["🎙️ Microphone<br/>16 kHz Audio"] --> B["🔔 Wake Word<br/>Hey Dave / ديف"]
+    B --> C["🗣️ Speech-to-Text<br/>faster-whisper (Offline)"]
+    C --> D["🧠 Intent Parser<br/>Rules + Fuzzy + Optional AI"]
+    D --> E{"🛡️ Safety Layer<br/>Allowlist & Sandbox"}
+    E -- "allow" --> F["⚡ Executor<br/>Linux Action"]
+    E -- "confirm (delete)" --> G["❓ Ask Yes / No"]
+    G -- "yes" --> F
+    E -- "block (shutdown / unknown)" --> H["🤖 Dave UI & Voice<br/>AR / EN Reply"]
+    F --> H
+
+    style A fill:#0f172a,stroke:#38bdf8,color:#f8fafc
+    style B fill:#0f172a,stroke:#38bdf8,color:#f8fafc
+    style C fill:#1e293b,stroke:#60a5fa,color:#f8fafc
+    style D fill:#1e293b,stroke:#a78bfa,color:#f8fafc
+    style E fill:#1e293b,stroke:#f59e0b,color:#fef3c7
+    style F fill:#064e3b,stroke:#10b981,color:#ecfdf5
+    style G fill:#78350f,stroke:#f59e0b,color:#fef3c7
+    style H fill:#1e3a8a,stroke:#38bdf8,color:#f8fafc
 ```
 
-**Folder Map:**
-```text
-Sound-OS/
-├── audio/            # Listens to your mic & detects "Hey Dave"
-├── stt/              # Converts speech to text offline (faster-whisper)
-├── intent_parser/    # Understands Arabic/English commands (+ optional LLM)
-├── safety/           # Blocks unknown apps & asks confirmation for shutdown/delete
-├── executor/         # Runs the Linux action (open/close apps, volume, files, search)
-├── ui_tts/           # Dave's desktop character + English & Arabic voice replies
-├── install.sh        # One-command installer
-└── main.py           # Main app entry point
-```
+| Folder / File | What It Does |
+|---|---|
+| `audio/` | Listens to your mic & detects **"Hey Dave"** / **"ديف"** |
+| `stt/` | Converts speech to text offline using `faster-whisper` |
+| `intent_parser/` | Understands Egyptian Arabic & English commands (Rules + Fuzzy + optional LLM/API) |
+| `safety/` | Enforces allowlist, blocks `shutdown` & blacklisted apps, and asks confirmation for `delete_file` |
+| `executor/` | Runs the Linux action (open/close apps, volume, brightness, folders, files, web search) |
+| `ui_tts/` | Dave's animated desktop character, outfits/colors, system tray & Arabic/English Piper TTS |
+| `install.sh` / `main.py` | One-command installer & main pipeline entry point |
 
 ---
 
