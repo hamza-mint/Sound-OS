@@ -661,6 +661,15 @@ def _prepare(raw):
     t = re.sub(r"\b(?:حالي|هالي)\s+(?:سو|سوت|صو)\b", "علي الصوت", t)
     t = re.sub(r"\bهل\s+(?:يصد|يسد|يست)\b", "علي الصوت", t)
     t = re.sub(r"\b(?:عبن|وبين|ابين)\s+في\s+صبق\b", "open facebook", t)
+    # English Whisper mishearings from real session logs (e.g. "Oben brałser", "Hope in YouTube")
+    t = t.replace("ł", "l")
+    t = re.sub(r"\boben\b", "open", t)
+    t = re.sub(r"\bbra[lw]ser\b", "browser", t)
+    t = re.sub(
+        r"\b(?:hope\s+in|hoping)\s+(?=(?:youtube|google|facebook|twitter|github|gmail|browser|chrome|firefox|files?|terminal|calculator|settings|music|downloads?|documents?|desktop)\b)",
+        "open ",
+        t,
+    )
 
     # NOTE: We previously had a _repair_whisper_close_open_mishearing() function here
     # that tried to convert "افتح المتصفح" -> "اقفل المتصفح" assuming Whisper mishears

@@ -152,3 +152,13 @@ def test_create_file_prompts_for_name(dry_run_env, monkeypatch):
     res_type_in_reply = main.handle("اعمل ملف", ask_yes_no=lambda: "تيست بايثون")
     assert res_type_in_reply["success"] is True
     assert "تيست.py" in res_type_in_reply["message"]
+
+
+def test_session4_whisper_mishearings_fast_rules(monkeypatch):
+    monkeypatch.setenv("SOUNDOS_LLM", "0")
+    r1 = parse("Oben brałser.")
+    assert (r1["intent"], r1["params"]) == ("open_app", {"app": "firefox"})
+
+    r2 = parse("Hope in YouTube.")
+    assert r2["intent"] == "web_search"
+    assert r2["params"]["query"] == "https://www.youtube.com"

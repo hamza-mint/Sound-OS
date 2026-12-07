@@ -444,6 +444,7 @@ def _wait_phrase_or_enter() -> bool:
     preroll = deque(maxlen=14)      # ~420 ms preroll buffer (never clip initial consonants)
     speech_frames = []
     started = False
+    loud_run = 0
     silent_run = 0
     noise_samples = []
     noise_frames = []  # For spectral threshold
@@ -496,10 +497,12 @@ def _wait_phrase_or_enter() -> bool:
 
             if not started:
                 preroll.append(block)
-                if loud:
+                loud_run = loud_run + 1 if loud else 0
+                if loud_run >= 2:
                     started = True
                     speech_frames = list(preroll)
                     silent_run = 0
+                    loud_run = 0
                 continue
 
             # Speech in progress: accumulate audio
@@ -553,6 +556,7 @@ def _wait_phrase_or_enter() -> bool:
 
                 # Reset to resume continuous listening without reopening the mic
                 started = False
+                loud_run = 0
                 speech_frames = []
                 silent_run = 0
                 preroll.clear()
