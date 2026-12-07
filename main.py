@@ -454,21 +454,21 @@ if __name__ == "__main__":
                 print("\n[Sound OS] 🔔 Wake word detected!")
                 on_wake()
                 # TTS speaks wake response naturally (matches wake language when SOUNDOS_TTS_LANG=auto)
-                tts_lang = os.environ.get("SOUNDOS_TTS_LANG", "en").lower().strip()
-                if tts_lang == "auto":
+                tts_lang = os.environ.get("SOUNDOS_TTS_LANG", "auto").lower().strip()
+                if tts_lang in ("en", "ar"):
+                    reply_lang = tts_lang
+                else:
                     try:
                         from audio.wakeword import get_last_wake_lang
                         reply_lang = get_last_wake_lang()
                     except Exception:
                         reply_lang = "en"
-                else:
-                    reply_lang = "ar" if tts_lang == "ar" else "en"
                 wake_prompt = "نعم؟" if reply_lang == "ar" else "Yes?"
                 try:
                     say_bubble(wake_prompt, seconds=1.5)
                 except Exception:
                     pass
-                if os.environ.get("SOUNDOS_WAKE_SPEAK") == "1":
+                if os.environ.get("SOUNDOS_WAKE_SPEAK", "1") != "0":
                     speak(wake_prompt, reply_lang)
                 stt_data = listen_utterance(prompt_user=True)
                 raw_text = stt_data.get("text", "")
