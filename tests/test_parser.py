@@ -64,3 +64,12 @@ def test_egyptian_arabic_nlp():
     assert parse("افتحلي المتصفح")["intent"] == "open_app"
     assert parse("عليلي الصوت شوية")["intent"] == "volume_up"
     assert parse("ابعت رسالة")["intent"] == "send_message"
+
+
+def test_shut_never_hijacked_to_close_files():
+    from intent_parser import parse
+    assert parse("shut down")["intent"] == "shutdown"
+    assert parse("shut the browser") == {"intent": "close_app", "params": {"app": "firefox"}, "lang": "en", "raw_text": "shut the browser"}
+    for misheard in ("shut fls", "shut dow", "shut filez"):
+        res = parse(misheard)
+        assert res["intent"] == "unknown", f"{misheard!r} unexpectedly parsed as {res}"

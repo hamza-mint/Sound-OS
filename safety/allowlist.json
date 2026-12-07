@@ -20,11 +20,10 @@
     "exit_app"
   ],
   "dangerous_intents": [
-    "delete_file"
-  ],
-  "blocked_intents": [
+    "delete_file",
     "shutdown"
   ],
+  "blocked_intents": [],
   "blocked_apps": [
     "rm",
     "dd",

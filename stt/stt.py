@@ -26,8 +26,8 @@ ALLOWED_LANGS = ("ar", "en")     # the only languages the project supports
 
 # ONE concise domain-rich prompt per language to guide vocabulary and punctuation
 PROMPTS = {
-    "ar": "ديف، افتح المتصفح، اقفل المتصفح، علي الصوت، وطي الصوت، اكتم، شغل موسيقى، افتح الآلة الحاسبة، افتح الملفات، انشئ ملف، اعمل ملف، ابحث عن، ارسل رسالة، افتح الترمينال، اعلي السطوع، وطي الإضاءة.",
-    "en": "Hey Dave, open the browser, close the browser, turn up volume, lower volume, mute, play music, open calculator, open files, create file, make a file, search, send message, open terminal.",
+    "ar": "ديف، افتح المتصفح، اقفل المتصفح، اقفل الجهاز، شات داون، علي الصوت، وطي الصوت، اكتم، شغل موسيقى، افتح الآلة الحاسبة، افتح الملفات، انشئ ملف، اعمل ملف، ابحث عن، ارسل رسالة، افتح الترمينال، اعلي السطوع، وطي الإضاءة.",
+    "en": "Hey Dave, open the browser, close the browser, turn up volume, lower volume, mute, play music, open calculator, open files, create file, make a file, search, send message, open terminal, shut down.",
 }
 
 SILENCE_RMS = 0.003    # gate for (almost) digital silence; VAD handles real noise
