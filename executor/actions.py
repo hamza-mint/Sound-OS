@@ -167,25 +167,39 @@ def adjust_volume(direction: str) -> Tuple[bool, str]:
     return False, "Neither 'wpctl', 'pactl', nor 'amixer' is installed or responding on this system."
 
 
-def set_mute() -> Tuple[bool, str]:
-    """Mutes the default audio sink (wpctl -> pactl -> amixer)."""
+def _set_sink_mute(muted: bool) -> Tuple[bool, str]:
+    """Mute or unmute the default audio sink (wpctl -> pactl -> amixer)."""
+    val = "1" if muted else "0"
+    amixer_arg = "mute" if muted else "unmute"
+    done_msg = "Audio muted." if muted else "Audio unmuted."
+
     if shutil.which("wpctl"):
-        ok, out = _run_subcommand(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "1"])
+        ok, out = _run_subcommand(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", val])
         if ok:
-            return True, "Audio muted."
+            return True, done_msg
 
     if shutil.which("pactl"):
-        ok, out = _run_subcommand(["pactl", "set-sink-mute", "@DEFAULT_SINK@", "1"])
+        ok, out = _run_subcommand(["pactl", "set-sink-mute", "@DEFAULT_SINK@", val])
         if ok:
-            return True, "Audio muted."
+            return True, done_msg
 
     if shutil.which("amixer"):
-        ok, out = _run_subcommand(["amixer", "sset", "Master", "mute"])
+        ok, out = _run_subcommand(["amixer", "sset", "Master", amixer_arg])
         if ok:
-            return True, "Audio muted."
+            return True, done_msg
         return False, out
 
     return False, "Neither 'wpctl', 'pactl', nor 'amixer' is installed or responding on this system."
+
+
+def set_mute() -> Tuple[bool, str]:
+    """Mutes the default audio sink (wpctl -> pactl -> amixer)."""
+    return _set_sink_mute(True)
+
+
+def set_unmute() -> Tuple[bool, str]:
+    """Unmutes the default audio sink (wpctl -> pactl -> amixer)."""
+    return _set_sink_mute(False)
 
 
 # ---------------------------------------------------------

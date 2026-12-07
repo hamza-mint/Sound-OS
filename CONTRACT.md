@@ -25,7 +25,7 @@ Executor output: `{"success": true, "message": "تم."}`
 | intent | params | notes |
 |---|---|---|
 | open_app / close_app | `{"app": <canonical>}` | firefox chrome terminal files calculator editor vlc settings |
-| volume_up / volume_down / mute | `{}` | mute = set muted, not toggle |
+| volume_up / volume_down / mute / unmute | `{}` | mute = set muted, unmute = set unmuted |
 | brightness_up / brightness_down | `{}` | |
 | create_file | `{"name": str}` (optional) | name may be missing: executor picks a default like `new_file.txt` |
 | open_folder | `{"folder": str}` | canonical: home downloads documents desktop pictures music videos; anything else = a folder name under home |

@@ -178,8 +178,14 @@ _TALK_ABOUT_PREFIX_RE = re.compile(
 # --------------------------------------------------------------------------- #
 # Wake phrase detection via STT + Energy/Enter fallback
 # --------------------------------------------------------------------------- #
-_WEAK_NAME_WORDS = {"day", "they", "theyve", "date", "deaf"}      # how Whisper often mishears "Dave"
-_CALL_PREFIXES = {"hey", "hay", "hi", "ok", "okay", "ya"}
+_WEAK_NAME_WORDS = {"day", "they", "theyve", "date", "deaf"}      # only matched alone/<=2 words or with call prefix
+_CALL_PREFIXES = {"hey", "hay", "hi", "ay", "ok", "okay", "ya", "yah", "hello"}
+_last_wake_lang = "en"
+
+
+def get_last_wake_lang() -> str:
+    """Return language ('ar' or 'en') of the most recent wake phrase."""
+    return _last_wake_lang
 
 
 def _weak_wake_call(words) -> bool:
@@ -235,11 +241,15 @@ def _is_wake_word(text: str) -> bool:
     # 4. Phrasal triggers
     triggers = [
         "dave", "hey dave", "hay dave", "hi dave", "hello dave", "ok dave", "ya dave",
+        "hey day", "hay day", "hey deep", "hay deep", "hey they", "a dave",
+        "hey diff", "hay diff", "hey deaf", "hay deaf", "hey dive", "hay dive",
+        "hey def", "hay def", "hey deb", "hay deb", "hey babe", "hay babe",
         "dev", "hey dev", "hay dev", "hi dev",
         "david", "hey david", "hay david", "hi david",
         "jarvis", "hey jarvis", "hi jarvis",
         "sound os", "soundos",
-        "ديف", "دايف", "هاي ديف", "هي ديف", "يا ديف", "الو ديف", "ياعم ديف", "يا عم ديف"
+        "ديف", "دايف", "هاي ديف", "هايديف", "هي ديف", "اي ديف", "ايه ديف", "هدايف",
+        "يا ديف", "ياديف", "الو ديف", "ياعم ديف", "يا عم ديف", "هيديف", "اهلا ديف",
     ]
     # Latin triggers must be WHOLE words ("dev" must not fire inside "device" or "developer").
     if any((re.search(r"(?<![a-z0-9])" + re.escape(t) + r"(?![a-z0-9])", clean) if t.isascii() else t in clean)
@@ -247,9 +257,11 @@ def _is_wake_word(text: str) -> bool:
         return True
 
     # 5. Regex pattern matching (prefix + name)
-    if re.search(r"\b(hey|hay|hi|ay|hello|ok|ya|yah)?\s*(dave|dev|david|dafe)\b", clean):
+    if re.search(r"\b(hey|hay|hi|ay|hello|ok|okay|ya|yah|a)?\s*(dave|daves|dev|david|dafe)\b", clean):
         return True
-    if re.search(r"\b(هاي|هي|يا|الو|ياعم|يا عم)?\s*(ديف|دايف|ديب|ضيف|ديڤ)\b", clean):
+    if re.search(r"\b(hey|hay|hi|ay|hello|ok|okay|ya|yah)\s+(day|deep|diff|def|deaf|dive|deb|babe)\b", clean):
+        return True
+    if re.search(r"\b(هاي|هي|اي|ايه|يا|الو|ياعم|يا عم|اهلا)?\s*(ديف|دايف|ديب|ضيف|ديڤ)\b", clean):
         return True
 
     return False
@@ -518,8 +530,10 @@ def _wait_phrase_or_enter() -> bool:
                         except (ImportError, OSError, ValueError):
                             pass
                         if text:
+                            global _last_wake_lang
                             kind, payload = _classify(text, lambda: _extract_stt_text(transcribe(audio_arr)))
                             if kind == "wake":
+                                _last_wake_lang = "ar" if re.search(r"[\u0600-\u06FF]", text) else "en"
                                 if payload:
                                     _log(f"Wake word + Command captured: '{text}' -> '{payload}' \U0001F680")
                                     set_pending(payload, audio_arr)

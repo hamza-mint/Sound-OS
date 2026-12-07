@@ -74,3 +74,33 @@ def test_pipeline_without_mic(stub_audio, stub_stt, dry_run_env):
     assert saf["decision"] == "allow"
     res = executor.execute(parsed)
     assert res["success"] is True
+
+
+@pytest.mark.parametrize("phrase", [
+    "unmute",
+    "un mute",
+    "turn on the sound",
+    "فك الكتم",
+    "الغي الكتم",
+    "شيل الكتم",
+    "رجع الصوت",
+    "افتح الصوت",
+    "شغل الصوت",
+])
+def test_unmute_ar_en_and_executor(phrase, dry_run_env):
+    import safety
+    import executor
+    res = parse(phrase)
+    assert_contract(res)
+    assert res["intent"] == "unmute"
+    assert safety.check(res)["decision"] == "allow"
+    exe = executor.execute(res)
+    assert exe["success"] is True
+
+
+def test_wakeword_hay_dave_and_phonetic_variants():
+    from audio.wakeword import _is_wake_word
+    for w in ("hay dave", "Hey Dave", "hey diff", "hay dive", "هاي ديف", "يا ديف", "هايديف"):
+        assert _is_wake_word(w) is True, f"Missed wake phrase: {w}"
+    for non_wake in ("deep learning", "have a nice day", "diff file"):
+        assert _is_wake_word(non_wake) is False, f"False wake on: {non_wake}"

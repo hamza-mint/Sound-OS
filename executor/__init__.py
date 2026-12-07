@@ -153,7 +153,7 @@ def _validate_params(intent: str, params: dict, lang: str) -> Tuple[bool, str]:
         if message is not None and (not isinstance(message, str)):
             return False, "Invalid 'message' parameter (string required if provided)." if lang == "en" else "معامل 'message' غير صالح (مطلوب نص إن وجد)."
 
-    elif intent in ("volume_up", "volume_down", "mute", "brightness_up", "brightness_down", "shutdown"):
+    elif intent in ("volume_up", "volume_down", "mute", "unmute", "brightness_up", "brightness_down", "shutdown"):
         # These intents accept empty params - no validation needed
         pass
 
@@ -255,6 +255,14 @@ def _handle_mute(params: dict, lang: str, dry_run: bool) -> Tuple[bool, str]:
     return ok, msg
 
 
+def _handle_unmute(params: dict, lang: str, dry_run: bool) -> Tuple[bool, str]:
+    if dry_run:
+        return True, "[DRY-RUN] Unmuted." if lang == "en" else "[تجربة] تم إلغاء كتم الصوت."
+    ok, err = actions.set_unmute()
+    msg = ("Sound unmuted." if ok else f"Unmute error: {err}") if lang == "en" else ("تم إلغاء كتم الصوت." if ok else f"خطأ في إلغاء كتم الصوت: {err}")
+    return ok, msg
+
+
 def _handle_brightness_up(params: dict, lang: str, dry_run: bool) -> Tuple[bool, str]:
     if dry_run:
         return True, "[DRY-RUN] Brightness increased." if lang == "en" else "[تجربة] زيادة السطوع."
@@ -292,7 +300,14 @@ def _handle_create_file(params: dict, lang: str, dry_run: bool) -> Tuple[bool, s
     if dry_run:
         return True, f"[DRY-RUN] Creating file {fname}" if lang == "en" else f"[تجربة] إنشاء ملف {fname}"
     ok, err = actions.create_user_file(fname)
-    msg = (f"File '{fname}' created." if ok else f"Create failed: {err}") if lang == "en" else (f"تم إنشاء الملف '{fname}'." if ok else f"فشل إنشاء الملف: {err}")
+    if ok:
+        msg = f"File '{fname}' created." if lang == "en" else f"تم إنشاء الملف '{fname}'."
+    else:
+        # Translate common error messages
+        if "already exists" in err:
+            msg = f"File '{fname}' already exists." if lang == "en" else f"الملف '{fname}' موجود بالفعل."
+        else:
+            msg = f"Create failed: {err}" if lang == "en" else f"فشل إنشاء الملف: {err}"
     return ok, msg
 
 
@@ -392,6 +407,7 @@ DISPATCH_TABLE = {
     "volume_up": _handle_volume_up,
     "volume_down": _handle_volume_down,
     "mute": _handle_mute,
+    "unmute": _handle_unmute,
     "brightness_up": _handle_brightness_up,
     "brightness_down": _handle_brightness_down,
     "open_folder": _handle_open_folder,

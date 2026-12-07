@@ -9,6 +9,7 @@
     "volume_up",
     "volume_down",
     "mute",
+    "unmute",
     "brightness_up",
     "brightness_down",
     "create_file",

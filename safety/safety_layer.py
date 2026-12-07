@@ -112,7 +112,7 @@ class SafetyLayer:
             "confirmation_timeout_sec": 5.0,
             "dangerous_cooldown_sec": 30.0,
             "safe_intents": [
-                "open_app", "close_app", "volume_up", "volume_down", "mute",
+                "open_app", "close_app", "volume_up", "volume_down", "mute", "unmute",
                 "brightness_up", "brightness_down", "create_file", "open_folder",
                 "web_search", "play_media", "send_message", "exit_app"
             ],

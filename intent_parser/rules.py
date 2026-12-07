@@ -140,11 +140,11 @@ NOISE = W("ممكن", "لو سمحت", "من فضلك", "يا ريت", "بالل
           "i want you to", "i want to", "i need you to",
           "i would like to", "i'd like to", "i wanna", "kindly", "now")
 
-OPEN_ANY = V("افتح", "فتح", "تفتح", "شغل", "تشغل", "وريني", "ودني", "وديني", "روح", "هات", "طلعلي",
+OPEN_ANY = V("افتح", "فتح", "تفتح", "افتحلي", "شغل", "تشغل", "شغللي", "وريني", "ودني", "وديني", "روح", "هات", "هاتلي", "طلعلي",
              "ابدا", "ادخل علي", "اعرض", "اظهر", "استخدم", "استخدام", "استعمل", "استعمال",
              "اشوف", "شوف", "رويه", "رؤيه", "اتفرج علي", "اشتغل علي",
              "open", "oven", "launch", "start", "run", "show", "bring up", "use", "wanna use", "want to use")
-OPEN_NAV = V("افتح", "فتح", "تفتح", "وريني", "ودني", "وديني", "روح", "هات", "طلعلي", "ادخل علي", "اعرض", "اظهر",
+OPEN_NAV = V("افتح", "فتح", "تفتح", "افتحلي", "وريني", "ودني", "وديني", "روح", "هات", "هاتلي", "طلعلي", "ادخل علي", "اعرض", "اظهر",
              "اشوف", "شوف", "رويه", "رؤيه", "اتفرج علي",
              "open", "opening", "show", "go to", "take me to", "browse")          # no "شغل": that means play
 CLOSE = V("اقفل", "اقفله", "قفل", "تقفل", "يقفل", "بيقفل", "يقفللي",
@@ -152,8 +152,8 @@ CLOSE = V("اقفل", "اقفله", "قفل", "تقفل", "يقفل", "بيقف�
           "اطفي", "طفي", "تطفي", "يطفي", "انهي", "ينهي",
           "اغلاق", "انهاء", "اقفال",          # noun forms: "اغلاق المتصفح" used to OPEN the browser
           "سيب", "اطلع من", "close", "quit", "exit", "kill", "stop", "terminate", "shut")
-PLAY = V("شغل", "تشغل", "اسمع", "سمعني", "تسمعني", "play", "put on", "listen to", "hear", "wanna hear", "want to hear")
-SEARCH = V("ابحث", "تبحث", "دور", "تدور", "سيرش", "بحث",
+PLAY = V("شغل", "تشغل", "شغللي", "اسمع", "سمعني", "تسمعني", "play", "put on", "listen to", "hear", "wanna hear", "want to hear")
+SEARCH = V("ابحث", "تبحث", "ابحثلي", "دور", "تدور", "دورلي", "سيرش", "بحث", "شوفلي علي جوجل",
            "search", "google", "look up", "lookup", "find information", "find info")
 SEND_MSG = W("ارسل", "ارسللي", "ابعت", "ابعتلي", "ابعث", "ابعثلي", "وصل", "send", "message", "text")
 MAKE = W("اعمل", "اعملي", "اعمللي", "عمل", "تعمل", "انشي", "انشاء", "كريت", "كريد", "كرييت", "كريات",
@@ -204,10 +204,10 @@ MEDIA_NOUN = r"\b(?:ال)?(?:" + "|".join(sorted({re.escape(N(w)) for w in MEDIA
 VOL_OBJ = W("الصوت", "صوت", "صوتا", "فوليوم", "الفوليوم", "السماعات", "السماعه", "volume", "sound", "audio")
 BRI_OBJ = W("السطوع", "سطوع", "الاضاءه", "اضاءه", "الشاشه", "شاشه", "النور", "brightness", "backlight",
             "screen", "display")
-UP_WORDS = ["علي", "اعلي", "ارفع", "رفع", "زود", "زيد", "زياده", "زد", "كبر", "اكتر", "اكثر", "عالي", "اعلا",
+UP_WORDS = ["علي", "اعلي", "تعلي", "ارفع", "رفع", "زود", "تزود", "زيد", "زياده", "زد", "كبر", "اكتر", "اكثر", "عالي", "اعلا",
             "عليلي", "ارفعلي", "زودلي", "شد", "قوي", "كتر", "اكبر",
             "up", "raise", "increase", "louder", "higher", "more", "boost", "bump", "crank"]
-DOWN_WORDS = ["وطي", "واطي", "اوطي", "اخفض", "خفض", "قلل", "نزل", "انقص", "نقص", "اقل", "خفف", "خففلي", "هدي", "هديلي", "اخفضلي",
+DOWN_WORDS = ["وطي", "واطي", "اوطي", "توطي", "اخفض", "خفض", "قلل", "تقلل", "قلللي", "نزل", "انقص", "نقص", "اقل", "خفف", "خففلي", "هدي", "هديلي", "اخفضلي",
               "اهدا", "اهدأ", "اهدئ", "هادي", "هاديه",  # Egyptian/فصحى: أهدأ = quieter
               "down", "lower", "decrease", "reduce", "quieter", "softer", "less", "drop", "darker", "dimmer"]
 
@@ -269,6 +269,11 @@ MAKE_IT = W("خلي", "يبقي", "خليه")
 SHUTDOWN_NAME = W("شات داون", "shutdown", "shut down", "power off", "poweroff")
 SHUTDOWN_VERB = W("اقفل", "قفل", "تقفل", "اطفي", "طفي", "تطفي", "اغلق", "سكر", "اوقف",
                   "اطفاء", "اغلاق", "ايقاف تشغيل", "turn off", "switch off", "power down")
+UNMUTE_NAME = W("فك الكتم", "فك كتم", "الغي الكتم", "الغاء الكتم", "شيل الكتم", "رجع الصوت",
+                "افتح الصوت", "شغل الصوت", "فك الصامت", "الغي الصامت", "شيل الصامت",
+                "الغاء كتم الصوت", "فك كتم الصوت",
+                "unmute", "un mute", "sound on", "audio on", "turn on sound", "turn on the sound",
+                "turn on audio", "turn sound back on", "restore sound", "unsilence")
 MUTE_NAME = W("اكتم", "كتم", "تكتم", "اسكت", "mute", "silence", "من غير صوت", "بدون صوت")
 MUTE_VERB = W("اقفل", "قفل", "تقفل", "سكر", "طفي", "اطفي", "وقف", "stop", "turn off", "switch off")
 DANGEROUS = {"shutdown", "delete_file"}      # only an exact rule may return these, never the fuzzy pass
@@ -294,6 +299,11 @@ def r_delete_file(t):
         return None
     name = _clean_name(t[m.end():])
     return ("delete_file", {"name": name}) if name else None     # no name -> unknown (safer)
+
+
+def r_unmute(t):
+    if has(UNMUTE_NAME, t):
+        return ("unmute", {})
 
 
 def r_mute(t):
@@ -591,7 +601,7 @@ def r_open_app(t):
 
 RULES = [r_web_search,       # strong, anchored verb; checked first so "search how to delete a file" is safe
          r_shutdown, r_delete_file,                              # dangerous before harmless
-         r_mute, r_brightness, r_volume,
+         r_unmute, r_mute, r_brightness, r_volume,
          r_create_file, r_open_folder, r_play_media,
          r_send_message, r_open_website, r_close_app, r_open_app,
          r_exit_app]
@@ -619,6 +629,7 @@ def command_cue(t):
 
 def _prepare(raw):
     t = N(raw)
+    t = re.sub(r"\bا\s+(فتح|قفل|عمل|مسح|بحث|رفع)\b", r"ا\1", t)  # repair Whisper split alef prefix
     t = re.sub(r"\bgoogle chrome\b", "chrome", t)                # not a web search
     t = re.sub(r"\bجوجل كروم\b", "كروم", t)
     # Common speech transliterations from English spoken in Arabic context

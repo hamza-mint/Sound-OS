@@ -71,3 +71,49 @@ def test_cloud_api_config_and_call(monkeypatch):
     monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
     out = llm_fallback._call_ollama("test prompt", timeout=5)
     assert out == {"intent": "open_app", "params": {"app": "firefox"}}
+
+
+def test_cloud_api_key_autodetect_and_errors(monkeypatch):
+    import io
+    import json
+    import urllib.error
+    import urllib.request
+
+    monkeypatch.delenv("SOUNDOS_LLM_API_URL", raising=False)
+    monkeypatch.delenv("SOUNDOS_MODEL", raising=False)
+    monkeypatch.setenv("SOUNDOS_LLM_API_KEY", "gsk_demo_key")
+    cfg = llm_fallback._api_config()
+    assert cfg[0] == "https://api.groq.com/openai/v1/chat/completions"
+
+    monkeypatch.setenv("SOUNDOS_LLM_API_KEY", "AIzaSyDemoKey")
+    cfg2 = llm_fallback._api_config()
+    assert "generativelanguage.googleapis.com" in cfg2[0]
+
+    monkeypatch.setenv("SOUNDOS_LLM_API_URL", "https://api.groq.com/openai/v1")
+    monkeypatch.setenv("SOUNDOS_LLM_API_KEY", "")
+    ok, msg = llm_fallback.status()
+    assert ok is False and "missing" in msg.lower()
+
+    # HTTP 400 with response_format -> retries cleanly without response_format
+    monkeypatch.setenv("SOUNDOS_LLM_API_KEY", "gsk_demo_key")
+    calls = []
+
+    class FakeResp(io.BytesIO):
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+
+    def fake_urlopen(req, timeout=10):
+        body = json.loads(req.data.decode())
+        calls.append("response_format" in body)
+        if "response_format" in body:
+            raise urllib.error.HTTPError(req.full_url, 400, "Bad Request", {}, None)
+        return FakeResp(json.dumps({
+            "choices": [{"message": {"content": '{"intent": "unmute", "params": {}}'}}]
+        }).encode())
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    out = llm_fallback._call_ollama("prompt", timeout=5)
+    assert calls == [True, False]
+    assert out == {"intent": "unmute", "params": {}}
