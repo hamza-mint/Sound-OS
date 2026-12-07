@@ -164,7 +164,8 @@ def wait_until_silent(timeout: float = 8.0, tail: float = 0.12) -> None:
     microphone never records his own voice. Never raises, never waits more than `timeout`."""
     try:
         from . import dave_voice
-        time.sleep(0.05)                       # let a speak() that was just queued start
+        if not dave_voice.is_speaking():
+            return
         t0 = time.monotonic()
         while dave_voice.is_speaking() and time.monotonic() - t0 < timeout:
             time.sleep(0.05)

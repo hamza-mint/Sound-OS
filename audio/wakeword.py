@@ -512,7 +512,7 @@ def _wait_phrase_or_enter() -> bool:
             # Utterance finished on trailing silence (~360 ms, configurable) or max duration (~2.2 s)
             wake_max_sec = get_wake_max_seconds()
             max_frames = int(wake_max_sec * 1000 / BLOCK_MS)
-            wake_silence_blocks = int(os.environ.get("SOUNDOS_WAKE_SILENCE_BLOCKS", "12"))
+            wake_silence_blocks = int(os.environ.get("SOUNDOS_WAKE_SILENCE_BLOCKS", "10"))
             if silent_run >= wake_silence_blocks or len(speech_frames) >= max_frames:
                 # Discard ultra-short click/noise spikes (< 240 ms = 8 blocks)
                 if len(speech_frames) >= 8:

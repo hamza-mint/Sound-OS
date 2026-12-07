@@ -130,8 +130,26 @@ def _prompt_create_filename(parsed, text, ask_yes_no):
     cleaned = _CREATE_NAME_PREFIX.sub("", resp_text).strip().strip("\"'`.,،؟?!")
     if not cleaned:
         return parsed, None
-    if not os.path.splitext(cleaned)[1] and ext:
-        cleaned = f"{cleaned}{ext}"
+
+    from intent_parser.rules import _KNOWN_EXT, _TYPE_EXT
+    cleaned = re.sub(
+        r"\s*\b(?:dot|دوت|نقطة|نقطه)\s+(" + "|".join(sorted(_KNOWN_EXT, key=len, reverse=True)) + r")\b",
+        r".\1",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    if not os.path.splitext(cleaned)[1]:
+        if not ext:
+            for kw, kw_ext in sorted(_TYPE_EXT.items(), key=lambda x: len(x[0]), reverse=True):
+                pat_kw = r"(?<!\.)\b" + re.escape(kw) + r"\b"
+                if re.search(pat_kw, cleaned, flags=re.IGNORECASE):
+                    stripped = re.sub(pat_kw, " ", cleaned, count=1, flags=re.IGNORECASE)
+                    stripped = re.sub(r"\s+", " ", stripped).strip()
+                    if stripped:
+                        cleaned = stripped
+                        ext = kw_ext
+                        break
+        cleaned = f"{cleaned}{ext or '.txt'}"
     params["name"] = cleaned
     parsed["params"] = params
     return parsed, None

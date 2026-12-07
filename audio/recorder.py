@@ -38,7 +38,7 @@ SAMPLE_WIDTH = 2             # bytes -> 16-bit PCM
 BLOCK_MS = 30                # VAD analysis window
 BLOCK_SAMPLES = SAMPLE_RATE * BLOCK_MS // 1000   # 480 samples
 
-SILENCE_SECONDS = 0.65        # stop after ~650ms of silence once speech began (fast response)
+SILENCE_SECONDS = 0.45        # stop after ~450ms of silence once speech began (fast response)
 NO_SPEECH_TIMEOUT = 4.0      # give up if nobody speaks within this time
 PREROLL_BLOCKS = 14          # ~420 ms kept from before speech was detected (never clip first syllable)
 TRAILING_KEEP_BLOCKS = 8     # ~240 ms of trailing silence kept in the file
@@ -718,7 +718,7 @@ def _record_utterance(max_seconds: float, silence_seconds: float, is_wake: bool 
     max_blocks = max(1, int(max_seconds * 1000 / BLOCK_MS))
     silence_blocks = max(1, int(silence_seconds * 1000 / BLOCK_MS))
     no_speech_blocks = int(min(NO_SPEECH_TIMEOUT, max_seconds) * 1000 / BLOCK_MS)
-    calib_blocks = min(4 if is_wake else 8, max_blocks)
+    calib_blocks = min(4, max_blocks)
 
     preroll: deque = deque(maxlen=PREROLL_BLOCKS)
     frames: List[bytes] = []

@@ -303,8 +303,9 @@ def _silma_client():
                 _warn("silma-import", f"SILMA client could not be loaded ({type(e).__name__}: {e}).")
                 return None
             if not voice.available():
-                _warn("silma-missing", f"SILMA is not installed here (looked for {voice.python} and silma_worker.py "
-                                       "next to speak.py). Set SILMA_DIR or install it.")
+                if SILMA_DIR or os.environ.get("SILMA_DIR"):
+                    _warn("silma-missing", f"SILMA is not installed here (looked for {voice.python} and {voice.worker}). "
+                                           "Check SILMA_DIR or install it.")
                 return None                    # not remembered: installing it later is noticed without a restart
             voice.start()                      # loads the model in the background, once
             atexit.register(voice.stop)

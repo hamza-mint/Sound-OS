@@ -325,7 +325,7 @@ def r_create_file(t):
     m_make = re.search(MAKE, t)
     after = t[m_make.end():].strip() if m_make else t.strip()
     after = re.sub(
-        r"\s*\b(?:dot|نقطه)\s+(" + "|".join(sorted(_KNOWN_EXT, key=len, reverse=True)) + r")\b",
+        r"\s*\b(?:dot|دوت|نقطه)\s+(" + "|".join(sorted(_KNOWN_EXT, key=len, reverse=True)) + r")\b",
         r".\1",
         after,
     )
@@ -355,7 +355,7 @@ def r_create_file(t):
     if m:
         rest = after[m.end():]
         # Reattach spoken "dot <ext>" / "نقطه <ext>" / " .<ext>" (e.g. "create file dot py" -> "file.py")
-        rest_dot = re.sub(r"^\s*(?:dot|نقطه|\.)\s*", ".", rest)
+        rest_dot = re.sub(r"^\s*(?:dot|دوت|نقطه|\.)\s*", ".", rest)
         # "file" consumed from "file.txt" → reconstruct the full filename
         if rest_dot.startswith("."):
             tok = rest_dot.split()[0]                       # ".txt" or ".py …"

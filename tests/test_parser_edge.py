@@ -140,3 +140,15 @@ def test_create_file_prompts_for_name(dry_run_env, monkeypatch):
     assert called["asked"] is False
     assert res_named["success"] is True
     assert "notes.py" in res_named["message"]
+
+    res_default_ext = main.handle("create file", ask_yes_no=lambda: "readme")
+    assert res_default_ext["success"] is True
+    assert "readme.txt" in res_default_ext["message"]
+
+    res_spoken_dot = main.handle("اعمل ملف", ask_yes_no=lambda: "script دوت py")
+    assert res_spoken_dot["success"] is True
+    assert "script.py" in res_spoken_dot["message"]
+
+    res_type_in_reply = main.handle("اعمل ملف", ask_yes_no=lambda: "تيست بايثون")
+    assert res_type_in_reply["success"] is True
+    assert "تيست.py" in res_type_in_reply["message"]
