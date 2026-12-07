@@ -1,6 +1,7 @@
 import json
 import logging
 import logging.handlers
+import math
 import os
 import time
 from typing import Dict, Any, Callable, Optional
@@ -263,10 +264,15 @@ class SafetyLayer:
         lang = str(parsed_command.get("lang", "en")).strip()
         raw_text = str(parsed_command.get("raw_text", "")).strip()
         raw_conf = parsed_command.get("confidence")
-        try:
-            confidence = None if raw_conf is None else float(raw_conf)
-        except (TypeError, ValueError):
-            confidence = None                      # unreadable score = unknown, never "perfect"
+        if raw_conf is None:
+            confidence = None
+        else:
+            try:
+                confidence = float(raw_conf)
+            except (TypeError, ValueError):
+                confidence = None                      # unreadable score = unknown, never "perfect"
+            if confidence is not None and (not math.isfinite(confidence) or confidence < 0.0 or confidence > 1.0):
+                return self._reject(parsed_command, "Invalid confidence score.", "block")
 
         # الفلتر 1: حماية من تفعيل كلمة التنشيط بالخطأ (Accidental Wake Word Trigger)
         if "raw_text" in parsed_command and len(raw_text.strip()) < 2:

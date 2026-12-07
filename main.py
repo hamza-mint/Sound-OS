@@ -21,7 +21,7 @@ if sys.platform.startswith("linux") and "DISPLAY" in os.environ and "QT_QPA_PLAT
 from audio import wait_for_wake_word, record_utterance, get_pending_command, get_pending_audio
 from stt import transcribe, transcribe_probe
 from intent_parser import parse, parse_yes_no, split_compound
-from safety import check, notify_confirmed
+from safety import check, notify_confirmed, issue_approval_token
 from executor import execute
 from ui_tts import speak, notify, play_wake_ack, play_done_sound, wait_until_silent, strip_own_speech, stop
 try:
@@ -162,12 +162,11 @@ def _execute_single(text, ask_yes_no, lang_hint=None, confidence=None, parsed=No
     parsed["confidence"] = confidence
 
     # Bilingual voice selection (Slide 8 & 9):
-    # If SOUNDOS_TTS_LANG is set, honor it. Otherwise, match the command language!
-    env_tts_lang = os.environ.get("SOUNDOS_TTS_LANG", "").lower().strip()
-    if env_tts_lang in ("en", "ar"):
-        parsed["lang"] = env_tts_lang
-    elif not parsed.get("lang"):
+    # SOUNDOS_TTS_LANG overrides ONLY the spoken voice language, never the command/result language.
+    if not parsed.get("lang"):
         parsed["lang"] = lang_hint or "en"
+    env_tts_lang = os.environ.get("SOUNDOS_TTS_LANG", "").lower().strip()
+    tts_lang = env_tts_lang if env_tts_lang in ("en", "ar") else parsed["lang"]
 
     parsed, cancelled = _prompt_create_filename(parsed, text, ask_yes_no)
     if cancelled is not None:
@@ -176,21 +175,23 @@ def _execute_single(text, ask_yes_no, lang_hint=None, confidence=None, parsed=No
     verdict = check(parsed)                       # {"decision": allow|confirm|block, "message": str}
     lang = parsed.get("lang", "en")
     if verdict["decision"] == "block":
-        return {"success": False, "message": verdict["message"], "lang": lang}
+        return {"success": False, "message": verdict["message"], "lang": lang, "tts_lang": tts_lang}
     if verdict["decision"] == "confirm":
-        speak(verdict["message"], lang)           # e.g. "Shut down the computer? Say yes or no."
+        speak(verdict["message"], tts_lang)        # e.g. "Delete file? Say yes or no."
         resp = ask_yes_no()
         resp_text = resp if isinstance(resp, str) else resp.get("text", "")
         if parse_yes_no(resp_text) is not True:
             cancel_msg = "Cancelled." if lang == "en" else "تم الإلغاء."
-            return {"success": False, "message": cancel_msg, "lang": lang}
+            return {"success": False, "message": cancel_msg, "lang": lang, "tts_lang": tts_lang}
 
-        # Confirmation granted: enforce direct approval and activate cooldown (Slide 6, 7 & 9)
+        # Confirmation granted: issue single-use bound approval token and activate cooldown
         parsed["approved"] = True
+        parsed["approval_token"] = issue_approval_token(parsed.get("intent", ""), parsed.get("params") or {})
         notify_confirmed(parsed.get("intent", ""))
 
     result = execute(parsed)                      # {"success": bool, "message": str}
     result["lang"] = lang
+    result["tts_lang"] = tts_lang
     return result
 
 
@@ -340,11 +341,12 @@ def handle(text, ask_yes_no, lang_hint=None, confidence=None):
     connector = " and " if lang == "en" else " و "
     combined_msg = connector.join(messages)
 
+    tts_lang = results[-1].get("tts_lang", lang) if results else lang
     if all_success:
         if combined_msg:
-            speak(_speakable(combined_msg), lang)
+            speak(_speakable(combined_msg), tts_lang)
     else:
-        speak(_speakable(combined_msg) or ("Failed." if lang == "en" else "فشل."), lang)
+        speak(_speakable(combined_msg) or ("Failed." if lang == "en" else "فشل."), tts_lang)
 
     notify("Sound OS", combined_msg or "Done")
     on_done(all_success)

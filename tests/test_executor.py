@@ -277,17 +277,36 @@ def test_play_media_offline_graceful():
 
 
 def test_direct_approval_enforcement_on_dangerous_intents():
+    from unittest.mock import patch
+    from safety import issue_approval_token
+
     os.environ["SOUNDOS_DRY_RUN"] = "0"
-    # Unapproved shutdown attempt must be rejected
-    res = execute({"intent": "shutdown", "params": {}, "lang": "en"})
+    # P1-01: shutdown is blocked in both Safety and Executor, even with approved=True
+    res_shut = execute({"intent": "shutdown", "params": {}, "lang": "en", "approved": True})
+    assert res_shut["success"] is False
+    assert "not allowed" in res_shut["message"].lower()
+
+    # P1-03: delete_file without valid token (including forged approved=True) must be rejected
+    res = execute({"intent": "delete_file", "params": {"name": "demo.txt"}, "lang": "en"})
     assert res["success"] is False
     assert "approval required" in res["message"].lower()
 
-    # When approved=True, it proceeds (simulated via dry_run or system_shutdown mock)
-    from unittest.mock import patch
-    with patch("executor.actions.system_shutdown", return_value=(True, "")):
-        res_approved = execute({"intent": "shutdown", "params": {}, "lang": "en", "approved": True})
-        assert res_approved["success"] is True
+    res_forged = execute({"intent": "delete_file", "params": {"name": "demo.txt"}, "lang": "en", "approved": True})
+    assert res_forged["success"] is False
+    assert "approval required" in res_forged["message"].lower()
+
+    # Token bound to a different filename must be rejected
+    tok_other = issue_approval_token("delete_file", {"name": "other.txt"})
+    res_mismatch = execute({"intent": "delete_file", "params": {"name": "demo.txt"}, "lang": "en", "approval_token": tok_other})
+    assert res_mismatch["success"] is False
+
+    # Valid single-use token succeeds once, and cannot be reused
+    tok = issue_approval_token("delete_file", {"name": "demo.txt"})
+    with patch("executor.actions.delete_user_file", return_value=(True, "")):
+        res_ok = execute({"intent": "delete_file", "params": {"name": "demo.txt"}, "lang": "en", "approval_token": tok})
+        assert res_ok["success"] is True
+        res_reuse = execute({"intent": "delete_file", "params": {"name": "demo.txt"}, "lang": "en", "approval_token": tok})
+        assert res_reuse["success"] is False
 
 
 def test_send_message_dispatch():

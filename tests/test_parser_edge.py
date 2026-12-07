@@ -162,3 +162,30 @@ def test_session4_whisper_mishearings_fast_rules(monkeypatch):
     r2 = parse("Hope in YouTube.")
     assert r2["intent"] == "web_search"
     assert r2["params"]["query"] == "https://www.youtube.com"
+
+
+def test_audit_p1_02_executor_blocks_bash_alias(monkeypatch):
+    import executor
+    monkeypatch.setenv("SOUNDOS_DRY_RUN", "1")
+    res = executor.execute({"intent": "open_app", "params": {"app": "bash"}, "lang": "en"})
+    assert res["success"] is False
+
+
+def test_audit_p2_02_nonfinite_confidence_rejected():
+    import safety
+    for bad in (float("nan"), float("inf"), float("-inf"), -0.1, 1.5):
+        res = safety.check({
+            "intent": "open_app", "params": {"app": "firefox"},
+            "lang": "en", "raw_text": "open firefox", "confidence": bad,
+        })
+        assert res["decision"] == "block", f"Expected block for confidence={bad!r}"
+
+
+def test_audit_p2_03_tts_lang_does_not_overwrite_command_lang(dry_run_env, monkeypatch):
+    import main
+    monkeypatch.setenv("SOUNDOS_TTS", "0")
+    monkeypatch.setenv("SOUNDOS_TTS_LANG", "en")
+    res = main.handle("افتح الملفات", ask_yes_no=lambda: "no")
+    assert res["success"] is True
+    assert res["results"][0]["lang"] == "ar"
+    assert res["results"][0]["tts_lang"] == "en"

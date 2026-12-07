@@ -4,11 +4,13 @@ Safe command execution for Ubuntu (X11 / Xorg / Wayland).
 Follows CONTRACT.md: No shell=True, safe argument lists, never raises exceptions.
 """
 import json
+import logging
 import os
 import re
 import shutil
 import socket
 import subprocess
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -665,24 +667,41 @@ def _created_registry_path() -> Path:
     return base / "soundos" / "created_files.json"
 
 
+_CREATED_LOCK = threading.Lock()
+_logger = logging.getLogger("soundos.executor.actions")
+
+
 def _load_created() -> set:
     """Absolute paths of files that Sound OS itself created (the only files outside ~/SoundOS_Files it may delete)."""
-    try:
-        with open(_created_registry_path(), "r", encoding="utf-8") as f:
-            return {str(p) for p in json.load(f)}
-    except (OSError, json.JSONDecodeError):
-        return set()
+    with _CREATED_LOCK:
+        try:
+            with open(_created_registry_path(), "r", encoding="utf-8") as f:
+                return {str(p) for p in json.load(f)}
+        except (OSError, json.JSONDecodeError):
+            return set()
 
 
 def _save_created(paths: set) -> None:
-    try:
-        reg = _created_registry_path()
-        reg.parent.mkdir(parents=True, exist_ok=True)
-        tmp = reg.with_suffix(".tmp")
-        tmp.write_text(json.dumps(sorted(paths), ensure_ascii=False), encoding="utf-8")
-        tmp.replace(reg)
-    except (OSError, json.JSONDecodeError):
-        pass                                   # a registry problem must never break file creation
+    with _CREATED_LOCK:
+        tmp_path = None
+        try:
+            reg = _created_registry_path()
+            reg.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(
+                dir=str(reg.parent), prefix=".created_", suffix=".tmp",
+                delete=False, mode="w", encoding="utf-8",
+            ) as tmp:
+                tmp_path = tmp.name
+                json.dump(sorted(paths), tmp, ensure_ascii=False)
+            os.replace(tmp_path, reg)
+            tmp_path = None
+        except (OSError, json.JSONDecodeError) as exc:
+            _logger.warning("Failed to persist created_files registry: %s", exc)
+            if tmp_path:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
 
 
 def create_user_file(filename: str = "new_file.txt") -> Tuple[bool, str]:

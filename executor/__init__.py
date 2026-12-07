@@ -32,39 +32,68 @@ except Exception:
     APP_CONFIG = {"apps": {}, "folders": {}}
 
 
-_ALLOWED_APPS_CACHE = None
+_POLICY_CACHE = None
+
+
+def _allowlist_policy() -> Tuple[set, set, set]:
+    """Load (allowed_apps, blocked_apps, blocked_intents) from safety/allowlist.json."""
+    global _POLICY_CACHE
+    if _POLICY_CACHE is None:
+        try:
+            path = Path(__file__).resolve().parent.parent / "safety" / "allowlist.json"
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            _POLICY_CACHE = (
+                {str(a).strip().lower() for a in data.get("allowed_apps", [])},
+                {str(a).strip().lower() for a in data.get("blocked_apps", [])},
+                {str(i).strip() for i in data.get("blocked_intents", [])},
+            )
+        except Exception:
+            _POLICY_CACHE = (set(), set(), {"shutdown"})
+    return _POLICY_CACHE
 
 
 def _allowed_app_names() -> set:
     """Lower-cased `allowed_apps` of safety/allowlist.json, so the executor enforces the SAME policy as Safety even
     when it is called directly. If the file cannot be read, nothing outside apps.json is allowed."""
-    global _ALLOWED_APPS_CACHE
-    if _ALLOWED_APPS_CACHE is None:
-        try:
-            path = Path(__file__).resolve().parent.parent / "safety" / "allowlist.json"
-            with open(path, "r", encoding="utf-8") as f:
-                _ALLOWED_APPS_CACHE = {str(a).strip().lower() for a in json.load(f).get("allowed_apps", [])}
-        except Exception:
-            _ALLOWED_APPS_CACHE = set()
-    return _ALLOWED_APPS_CACHE
+    return _allowlist_policy()[0]
+
+
+def _blocked_app_names() -> set:
+    return _allowlist_policy()[1]
+
+
+def _blocked_intents() -> set:
+    return _allowlist_policy()[2]
+
+
+def _is_app_permitted(requested: str, canonical: str) -> bool:
+    if requested in _blocked_app_names() or canonical in _blocked_app_names():
+        return False
+    allowed = _allowed_app_names()
+    if not allowed:
+        return True
+    return canonical in allowed and (requested == canonical or requested in allowed)
 
 
 def _find_app(app_name: str) -> Tuple[str, Dict[str, Any]] | None:
-    """Finds app config by canonical name or alias (Arabic/English)."""
+    """Finds app config by canonical name or alias (Arabic/English), enforcing safety allowlist/blocklist."""
     if not app_name:
         return None
     app_clean = app_name.strip().lower()
+    if app_clean in _blocked_app_names():
+        return None
 
     # Exact canonical match
     apps = APP_CONFIG.get("apps", {})
     if app_clean in apps:
-        return app_clean, apps[app_clean]
+        return (app_clean, apps[app_clean]) if _is_app_permitted(app_clean, app_clean) else None
 
     # Search in aliases
     for canonical, details in apps.items():
         aliases = [a.lower() for a in details.get("aliases", [])]
         if app_clean in aliases:
-            return canonical, details
+            return (canonical, details) if _is_app_permitted(app_clean, canonical) else None
 
     # Fallback: run the name as a program (needed for allowlisted apps such as "telegram") but ONLY if it
     # looks like a plain program name. No path ("/x/y"), no flag ("--help"), no spaces: defense in depth in
@@ -483,15 +512,20 @@ def execute(command: dict) -> dict:
         lang = command.get("lang") or "en"
         dry_run = os.getenv("SOUNDOS_DRY_RUN") == "1"
 
+        if intent in _blocked_intents() and not dry_run:
+            msg = "مش مسموح." if lang == "ar" else "Not allowed."
+            return {"success": False, "message": msg}
+
         # Strict per-intent parameter validation (NEW)
         valid, err_msg = _validate_params(intent, params, lang)
         if not valid:
             return {"success": False, "message": err_msg}
 
         # Direct approval enforcement for dangerous commands (Slide 7 & 9)
-        # Bypassed if in dry-run mode or explicitly approved
+        # Requires a single-use, intent+params-bound approval token from safety.issue_approval_token()
         if intent in ("shutdown", "delete_file") and not dry_run:
-            if not command.get("approved"):
+            from safety import consume_approval_token
+            if not consume_approval_token(command.get("approval_token"), intent, params):
                 msg = "Direct approval required for dangerous action." if lang == "en" else "يتطلب هذا الإجراء موافقة صريحة للأمان."
                 return {"success": False, "message": msg}
 
