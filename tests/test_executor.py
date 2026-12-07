@@ -576,9 +576,19 @@ def test_gnome_wayland_shell_eval_false_does_not_claim_focused(monkeypatch):
     assert actions._try_focus_window("firefox") is False
 
 
-def test_dave_voice_in_memory_cache_returns_valid_wav_path():
-    import os
+def test_dave_voice_in_memory_cache_returns_valid_wav_path(monkeypatch, tmp_path):
+    import numpy as np
     from ui_tts import dave_voice
+
+    if dave_voice.find_voice(dave_voice.VOICES["en"]) is None:
+        monkeypatch.setattr(dave_voice, "CACHE", str(tmp_path))
+
+        def _fake_make(text, voice_name, path, settings):
+            samples = np.zeros(2205, dtype=np.int16)
+            dave_voice._write_wav(path, samples, 22050)
+            return path, samples, 22050
+
+        monkeypatch.setattr(dave_voice, "_make", _fake_make)
 
     r1 = dave_voice.render("Done!", "en")
     r2 = dave_voice.render("Done!", "en")
