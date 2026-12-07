@@ -281,10 +281,22 @@ def test_direct_approval_enforcement_on_dangerous_intents():
     from safety import issue_approval_token
 
     os.environ["SOUNDOS_DRY_RUN"] = "0"
-    # P1-01: shutdown is blocked in both Safety and Executor, even with approved=True
-    res_shut = execute({"intent": "shutdown", "params": {}, "lang": "en", "approved": True})
-    assert res_shut["success"] is False
-    assert "not allowed" in res_shut["message"].lower()
+    # P1-01/P1-03: shutdown without valid token (including forged approved=True) must be rejected
+    res_shut_unapproved = execute({"intent": "shutdown", "params": {}, "lang": "en"})
+    assert res_shut_unapproved["success"] is False
+    assert "approval required" in res_shut_unapproved["message"].lower()
+
+    res_shut_forged = execute({"intent": "shutdown", "params": {}, "lang": "en", "approved": True})
+    assert res_shut_forged["success"] is False
+    assert "approval required" in res_shut_forged["message"].lower()
+
+    tok_shut = issue_approval_token("shutdown", {})
+    with patch("executor.actions.system_shutdown", return_value=(True, "")) as mock_shut:
+        res_shut_ok = execute({"intent": "shutdown", "params": {}, "lang": "en", "approval_token": tok_shut})
+        assert res_shut_ok["success"] is True
+        mock_shut.assert_called_once_with(dry_run=False)
+        res_shut_reuse = execute({"intent": "shutdown", "params": {}, "lang": "en", "approval_token": tok_shut})
+        assert res_shut_reuse["success"] is False
 
     # P1-03: delete_file without valid token (including forged approved=True) must be rejected
     res = execute({"intent": "delete_file", "params": {"name": "demo.txt"}, "lang": "en"})

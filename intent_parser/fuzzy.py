@@ -158,7 +158,11 @@ def repair_slot(toks):
     from . import rules
     words, aliases = _tables()
     text = " ".join(toks)
-    if not (rules.has(rules.OPEN_ANY, text) or rules.has(rules.CLOSE, text)):
+    close_no_shut = any(
+        tok != "shut" and rules.has(rules.CLOSE, tok)
+        for tok in toks
+    )
+    if not (rules.has(rules.OPEN_ANY, text) or close_no_shut):
         return []
     out = []
     for i in range(len(toks)):

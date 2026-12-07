@@ -49,7 +49,7 @@ def _allowlist_policy() -> Tuple[set, set, set]:
                 {str(i).strip() for i in data.get("blocked_intents", [])},
             )
         except Exception:
-            _POLICY_CACHE = (set(), set(), {"shutdown"})
+            _POLICY_CACHE = (set(), set(), set())
     return _POLICY_CACHE
 
 

@@ -78,7 +78,7 @@ class SafetyLayer:
 
         self.safe_intents = set(self.config.get("safe_intents", []))
         self.dangerous_intents = set(self.config.get("dangerous_intents", []))
-        self.blocked_intents = set(self.config.get("blocked_intents", ["shutdown"]))
+        self.blocked_intents = set(self.config.get("blocked_intents", []))
         self.allowed_intents = self.safe_intents.union(self.dangerous_intents) - self.blocked_intents
         self.allowed_apps = set(app.lower() for app in self.config.get("allowed_apps", []))
         self.blocked_apps = set(app.lower() for app in self.config.get("blocked_apps", []))
@@ -117,8 +117,8 @@ class SafetyLayer:
                 "brightness_up", "brightness_down", "create_file", "open_folder",
                 "web_search", "play_media", "send_message", "exit_app"
             ],
-            "dangerous_intents": ["delete_file"],
-            "blocked_intents": ["shutdown"],
+            "dangerous_intents": ["delete_file", "shutdown"],
+            "blocked_intents": [],
             "blocked_apps": [
                 "rm", "dd", "mkfs", "sudo", "su", "bash", "sh", "chmod",
                 "chown", "kill", "pkill", "reboot", "poweroff", "shutdown", "format"
@@ -329,7 +329,10 @@ class SafetyLayer:
                 self.last_dangerous_time[intent] = time.monotonic()
             else:
                 # ب) معيار CONTRACT.md: إرجاع decision="confirm" لـ main.py ليسأل المستخدم
-                confirm_prompt = "Are you sure?" if lang == "en" else "متأكد؟"
+                if intent == "shutdown":
+                    confirm_prompt = "Shut down computer? Yes or no." if lang == "en" else "هل تريد إيقاف تشغيل الكمبيوتر؟"
+                else:
+                    confirm_prompt = "Are you sure?" if lang == "en" else "متأكد؟"
                 logger.info(f"CONFIRM_REQUIRED | intent={intent} | prompt='{confirm_prompt}'")
                 return {
                     "decision": "confirm",

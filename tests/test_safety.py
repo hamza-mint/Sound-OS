@@ -45,16 +45,18 @@ def test_dangerous_intents_require_confirmation():
     assert res["approved"] is False
 
 
-def test_shutdown_and_blacklist_say_not_allowed():
+def test_shutdown_requires_confirmation_and_blacklist_says_not_allowed():
     res_ar = check({"intent": "shutdown", "params": {}, "lang": "ar", "raw_text": "اطفي الجهاز"})
     _assert_contract(res_ar)
-    assert res_ar["decision"] == "block"
-    assert "مش مسموح" in res_ar["message"]
+    assert res_ar["decision"] == "confirm"
+    assert res_ar["approved"] is False
+    assert "إيقاف تشغيل الكمبيوتر" in res_ar["message"]
 
     res_en = check({"intent": "shutdown", "params": {}, "lang": "en", "raw_text": "shut down"})
     _assert_contract(res_en)
-    assert res_en["decision"] == "block"
-    assert "Not allowed" in res_en["message"]
+    assert res_en["decision"] == "confirm"
+    assert res_en["approved"] is False
+    assert "yes or no" in res_en["message"].lower()
 
     blk_ar = check({"intent": "open_app", "params": {"app": "sudo"}, "lang": "ar", "raw_text": "افتح sudo"})
     assert blk_ar["decision"] == "block"
