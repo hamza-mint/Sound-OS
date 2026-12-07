@@ -189,3 +189,11 @@ def test_audit_p2_03_tts_lang_does_not_overwrite_command_lang(dry_run_env, monke
     assert res["success"] is True
     assert res["results"][0]["lang"] == "ar"
     assert res["results"][0]["tts_lang"] == "en"
+
+
+def test_llm_off_by_default_in_main(monkeypatch):
+    import os
+    import main
+    monkeypatch.delenv("SOUNDOS_LLM", raising=False)
+    main._setup_llm(block=False)
+    assert os.environ.get("SOUNDOS_LLM") == "0"

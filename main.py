@@ -63,10 +63,10 @@ def _llm_state_changed(state, detail):
 
 
 def _setup_llm(block=True):
-    """The local LLM (Plan B) is ON by default: SOUNDOS_LLM=0 turns it off. Starts `ollama serve` if it is not
-    running, checks the model, loads it in the background. Never raises: without it the rules still work."""
-    if os.environ.setdefault("SOUNDOS_LLM", "1") != "1":
-        _llm_state_changed("off", "SOUNDOS_LLM=0")
+    """The local LLM (Plan B) is OFF by default so STT + NLP rules run at full speed; SOUNDOS_LLM=1 turns it on.
+    Never raises: without it the NLP rules and fuzzy matching handle everything."""
+    if os.environ.setdefault("SOUNDOS_LLM", "0") != "1":
+        _llm_state_changed("off", "NLP+STT mode (SOUNDOS_LLM=0)")
         return
     from intent_parser import llm_fallback
     llm_fallback.set_thinking_callback(_llm_thinking)
