@@ -396,10 +396,11 @@ if __name__ == "__main__":
                     reply_lang = "ar" if tts_lang == "ar" else "en"
                 wake_prompt = "نعم؟" if reply_lang == "ar" else "Yes?"
                 try:
-                    say_bubble(wake_prompt, seconds=2.0)
+                    say_bubble(wake_prompt, seconds=1.5)
                 except Exception:
                     pass
-                speak(wake_prompt, reply_lang)
+                if os.environ.get("SOUNDOS_WAKE_SPEAK") == "1":
+                    speak(wake_prompt, reply_lang)
                 stt_data = listen_utterance(prompt_user=True)
                 raw_text = stt_data.get("text", "")
                 if raw_text:
