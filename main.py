@@ -92,6 +92,51 @@ def _setup_llm(block=True):
         threading.Thread(target=work, daemon=True).start()      # do not delay the microphone loop
 
 
+_CREATE_NAME_PREFIX = re.compile(
+    r"^(?:اسمه|اسمها|سميه|سميها|خليه|خليها|الملف\s+اسمه|"
+    r"it\s+is\s+called|call\s+it|name\s+it|called|named)\s+",
+    re.IGNORECASE,
+)
+
+
+def _prompt_create_filename(parsed, text, ask_yes_no):
+    """If create_file has no custom filename yet, ask the user what to name it.
+    Returns (parsed, cancelled_result).
+    """
+    if parsed.get("intent") != "create_file" or ask_yes_no is None:
+        return parsed, None
+    params = dict(parsed.get("params") or {})
+    name = (params.get("name") or "").strip()
+    raw = (parsed.get("raw_text") or text or "").lower()
+    stem, ext = os.path.splitext(name)
+    if name and (stem.lower() != "new_file" or "new_file" in raw or "new file" in raw):
+        return parsed, None
+
+    lang = parsed.get("lang", "en")
+    prompt = "تحب تسمي الملف إيه؟" if lang == "ar" else "What would you like to name the file?"
+    try:
+        say_bubble(prompt, seconds=10)
+    except Exception:
+        pass
+    speak(prompt, lang)
+    resp = ask_yes_no()
+    resp_text = (resp if isinstance(resp, str) else (resp or {}).get("text", "")).strip()
+    if not resp_text:
+        return parsed, None
+    if parse_yes_no(resp_text) is False:
+        cancel_msg = "Cancelled." if lang == "en" else "تم الإلغاء."
+        return parsed, {"success": False, "message": cancel_msg, "lang": lang}
+
+    cleaned = _CREATE_NAME_PREFIX.sub("", resp_text).strip().strip("\"'`.,،؟?!")
+    if not cleaned:
+        return parsed, None
+    if not os.path.splitext(cleaned)[1] and ext:
+        cleaned = f"{cleaned}{ext}"
+    params["name"] = cleaned
+    parsed["params"] = params
+    return parsed, None
+
+
 def _execute_single(text, ask_yes_no, lang_hint=None, confidence=None, parsed=None):
     """Execute a single atomic command through safety and executor with metadata persistence.
     `parsed` lets the caller reuse a parse it already did (the fuzzy pass makes a 2nd parse not free)."""
@@ -105,6 +150,10 @@ def _execute_single(text, ask_yes_no, lang_hint=None, confidence=None, parsed=No
         parsed["lang"] = env_tts_lang
     elif not parsed.get("lang"):
         parsed["lang"] = lang_hint or "en"
+
+    parsed, cancelled = _prompt_create_filename(parsed, text, ask_yes_no)
+    if cancelled is not None:
+        return cancelled
 
     verdict = check(parsed)                       # {"decision": allow|confirm|block, "message": str}
     lang = parsed.get("lang", "en")

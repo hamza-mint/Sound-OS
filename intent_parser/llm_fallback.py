@@ -124,7 +124,7 @@ _EXAMPLES = [
     ("من غير صوت لو سمحت", {"intent": "mute", "params": {}}),
     ("الشاشه ضلمه اوي", {"intent": "brightness_up", "params": {}}),
     ("عايز افتح الحاسبه", {"intent": "open_app", "params": {"app": "calculator"}}),
-    ("سكرلي الملفات", {"intent": "close_app", "params": {"app": "files"}}),
+    ("اقفللي الملفات", {"intent": "close_app", "params": {"app": "files"}}),
     ("اعملي ملف اسمه notes.txt", {"intent": "create_file", "params": {"name": "notes.txt"}}),
     ("روح علي الموسيقي", {"intent": "open_folder", "params": {"folder": "music"}}),
     ("دورلي علي اسعار الذهب", {"intent": "web_search", "params": {"query": "اسعار الذهب"}}),

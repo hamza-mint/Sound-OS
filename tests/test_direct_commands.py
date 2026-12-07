@@ -119,7 +119,7 @@ def test_wake_max_seconds_env_var(monkeypatch):
     assert True
 
 
-@pytest.mark.parametrize("text", ["اقفل المتصفح", "Close the browser", "اقفل الكروم", "سكر الترمينال"])
+@pytest.mark.parametrize("text", ["اقفل المتصفح", "Close the browser", "اقفل الكروم", "اقفل الترمينال"])
 def test_closing_a_named_app_works_without_the_wake_word(text):
     assert _classify(text, never_called) == ("direct", text)
 

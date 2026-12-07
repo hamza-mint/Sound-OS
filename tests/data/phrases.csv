@@ -22,7 +22,7 @@ V20,volume,en,it's too loud,volume_down,
 V21,volume,ar,اكتم الصوت,mute,
 V22,volume,ar,اقفل الصوت,mute,
 V23,volume,ar,كتم,mute,
-V24,volume,ar,اسكت,mute,
+V24,volume,ar,اكتم,mute,
 V25,volume,ar,من غير صوت لو سمحت,mute,
 V26,volume,en,mute,mute,
 V27,volume,en,mute the sound,mute,
@@ -75,11 +75,11 @@ A13,apps,en,can you open the file manager,open_app,app=files
 A14,apps,en,open vlc,open_app,app=vlc
 A15,apps,en,run the text editor,open_app,app=editor
 A16,apps,ar,اقفل فايرفوكس,close_app,app=firefox
-A17,apps,ar,سكر الكروم,close_app,app=chrome
+A17,apps,ar,اقفل الكروم,close_app,app=chrome
 A18,apps,ar,اقفللي الترمينال,close_app,app=terminal
 A19,apps,ar,اقفل الحاسبه,close_app,app=calculator
 A20,apps,ar,اغلق المتصفح,close_app,app=firefox
-A21,apps,ar,سكرلي الملفات,close_app,app=files
+A21,apps,ar,اقفللي الملفات,close_app,app=files
 A22,apps,ar,قفل الاعدادات,close_app,app=settings
 A23,apps,ar,ممكن تقفل الكروم,close_app,app=chrome
 A24,apps,en,close firefox,close_app,app=firefox

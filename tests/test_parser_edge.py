@@ -104,3 +104,39 @@ def test_wakeword_hay_dave_and_phonetic_variants():
         assert _is_wake_word(w) is True, f"Missed wake phrase: {w}"
     for non_wake in ("deep learning", "have a nice day", "diff file"):
         assert _is_wake_word(non_wake) is False, f"False wake on: {non_wake}"
+
+
+def test_egyptian_msa_only_rules():
+    assert parse("اكتم الصوت")["intent"] == "mute"
+    assert parse("اقفل الكروم")["intent"] == "close_app"
+    assert parse("افتح الكروم")["intent"] == "open_app"
+    assert parse("سكر الكروم")["intent"] != "close_app"
+    assert parse("اسكت")["intent"] != "mute"
+
+
+def test_create_file_prompts_for_name(dry_run_env, monkeypatch):
+    import main
+    monkeypatch.setenv("SOUNDOS_TTS", "0")
+
+    res = main.handle("create python file", ask_yes_no=lambda: "app")
+    assert res["success"] is True
+    assert "app.py" in res["message"]
+
+    res_ar = main.handle("اعمل ملف بايثون", ask_yes_no=lambda: "اسمه test_app")
+    assert res_ar["success"] is True
+    assert "test_app.py" in res_ar["message"]
+
+    res_cancel = main.handle("اعمل ملف بايثون", ask_yes_no=lambda: "لا")
+    assert res_cancel["success"] is False
+    assert "الإلغاء" in res_cancel["message"]
+
+    called = {"asked": False}
+
+    def _should_not_ask():
+        called["asked"] = True
+        return "other"
+
+    res_named = main.handle("create file notes.py", ask_yes_no=_should_not_ask)
+    assert called["asked"] is False
+    assert res_named["success"] is True
+    assert "notes.py" in res_named["message"]

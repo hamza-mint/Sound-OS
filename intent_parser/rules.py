@@ -148,10 +148,10 @@ OPEN_NAV = V("افتح", "فتح", "تفتح", "افتحلي", "وريني", "و
              "اشوف", "شوف", "رويه", "رؤيه", "اتفرج علي",
              "open", "opening", "show", "go to", "take me to", "browse")          # no "شغل": that means play
 CLOSE = V("اقفل", "اقفله", "قفل", "تقفل", "يقفل", "بيقفل", "يقفللي",
-          "سكر", "تسكر", "يسكر", "اغلق", "تغلق", "يغلق", "وقف", "اخرج من",
+          "اغلق", "تغلق", "يغلق", "وقف", "اخرج من",
           "اطفي", "طفي", "تطفي", "يطفي", "انهي", "ينهي",
           "اغلاق", "انهاء", "اقفال",          # noun forms: "اغلاق المتصفح" used to OPEN the browser
-          "سيب", "اطلع من", "close", "quit", "exit", "kill", "stop", "terminate", "shut")
+          "close", "quit", "exit", "kill", "stop", "terminate", "shut")
 PLAY = V("شغل", "تشغل", "شغللي", "اسمع", "سمعني", "تسمعني", "play", "put on", "listen to", "hear", "wanna hear", "want to hear")
 SEARCH = V("ابحث", "تبحث", "ابحثلي", "دور", "تدور", "دورلي", "سيرش", "بحث", "شوفلي علي جوجل",
            "search", "google", "look up", "lookup", "find information", "find info")
@@ -205,7 +205,7 @@ VOL_OBJ = W("الصوت", "صوت", "صوتا", "فوليوم", "الفوليو�
 BRI_OBJ = W("السطوع", "سطوع", "الاضاءه", "اضاءه", "الشاشه", "شاشه", "النور", "brightness", "backlight",
             "screen", "display")
 UP_WORDS = ["علي", "اعلي", "تعلي", "ارفع", "رفع", "زود", "تزود", "زيد", "زياده", "زد", "كبر", "اكتر", "اكثر", "عالي", "اعلا",
-            "عليلي", "ارفعلي", "زودلي", "شد", "قوي", "كتر", "اكبر",
+            "عليلي", "ارفعلي", "زودلي", "قوي", "كتر", "اكبر",
             "up", "raise", "increase", "louder", "higher", "more", "boost", "bump", "crank"]
 DOWN_WORDS = ["وطي", "واطي", "اوطي", "توطي", "اخفض", "خفض", "قلل", "تقلل", "قلللي", "نزل", "انقص", "نقص", "اقل", "خفف", "خففلي", "هدي", "هديلي", "اخفضلي",
               "اهدا", "اهدأ", "اهدئ", "هادي", "هاديه",  # Egyptian/فصحى: أهدأ = quieter
@@ -267,15 +267,15 @@ def _adjust(t, c):
 # Each rule: text -> (intent, params) or None.
 MAKE_IT = W("خلي", "يبقي", "خليه")
 SHUTDOWN_NAME = W("شات داون", "shutdown", "shut down", "power off", "poweroff")
-SHUTDOWN_VERB = W("اقفل", "قفل", "تقفل", "اطفي", "طفي", "تطفي", "اغلق", "سكر", "اوقف",
+SHUTDOWN_VERB = W("اقفل", "قفل", "تقفل", "اطفي", "طفي", "تطفي", "اغلق", "اوقف",
                   "اطفاء", "اغلاق", "ايقاف تشغيل", "turn off", "switch off", "power down")
 UNMUTE_NAME = W("فك الكتم", "فك كتم", "الغي الكتم", "الغاء الكتم", "شيل الكتم", "رجع الصوت",
                 "افتح الصوت", "شغل الصوت", "فك الصامت", "الغي الصامت", "شيل الصامت",
                 "الغاء كتم الصوت", "فك كتم الصوت",
                 "unmute", "un mute", "sound on", "audio on", "turn on sound", "turn on the sound",
                 "turn on audio", "turn sound back on", "restore sound", "unsilence")
-MUTE_NAME = W("اكتم", "كتم", "تكتم", "اسكت", "mute", "silence", "من غير صوت", "بدون صوت")
-MUTE_VERB = W("اقفل", "قفل", "تقفل", "سكر", "طفي", "اطفي", "وقف", "stop", "turn off", "switch off")
+MUTE_NAME = W("اكتم", "كتم", "تكتم", "mute", "silence", "من غير صوت", "بدون صوت")
+MUTE_VERB = W("اقفل", "قفل", "تقفل", "طفي", "اطفي", "وقف", "stop", "turn off", "switch off")
 DANGEROUS = {"shutdown", "delete_file"}      # only an exact rule may return these, never the fuzzy pass
 
 def r_web_search(t):
@@ -416,7 +416,7 @@ def r_play_media(t):
 CURRENT_NOUN = (r"\b(?:تطبيق|التطبيق|البرنامج|برنامج|الابلكيشن|ابلكيشن|النافذه|نافذه|الويندو|ويندو|"
                 r"الصفحه|صفحه|app|application|the app|the application|program|the program|current|this)\b"
                 r"|(?<!\bthe )\bwindow\b")                      # "close window" yes, "close the window" (a real one) no
-_CLOSE_VERB = r"(?:اقفل|اقفلي|اقفله|قفل|تقفل|يقفل|بيقفل|سكر|سكري|تسكر|يسكر|اغلق|اغلقي|تغلق|يغلق|انهي|ينهي|طفي|تطفي|يطفي|close|quit|exit|kill|terminate)(?:لي|ليا|لنا|ه|ها)?"
+_CLOSE_VERB = r"(?:اقفل|اقفلي|اقفله|قفل|تقفل|يقفل|بيقفل|اغلق|اغلقي|تغلق|يغلق|انهي|ينهي|طفي|تطفي|يطفي|close|quit|exit|kill|terminate)(?:لي|ليا|لنا|ه|ها)?"
 _POINTING = (r"(?:ده|دا|دي|ديه|هذا|هذه|الحالي|الحاليه|الشغال|المفتوح|المفتوحه|"
              r"(?:اللي|الي) (?:شغال|قدامي|فاتح|مفتوح|معايا)|it|that|this one|that one|this)")
 
@@ -612,7 +612,7 @@ RULES = [r_web_search,       # strong, anchored verb; checked first so "search h
 # Plain regex on purpose: W() would also feed fuzzy.py's vocabulary and change typo repair.
 _CUE_EXTRA = (r"\b(?:bright|brighter|dark|darker|dim|dimmer|loud|louder|quiet|quieter|silence|silent|unmute|"
               r"speakers?|headphones?|folder|window|app|application|program|"
-              r"كتم|اسكت|ساكت|مظلم|منور|عالي|واطي|برنامج|تطبيق|نافذه|شباك)\b")
+              r"كتم|ساكت|مظلم|منور|عالي|واطي|برنامج|تطبيق|نافذه|شباك)\b")
 
 
 def command_cue(t):
