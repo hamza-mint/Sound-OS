@@ -25,6 +25,7 @@ Public API (CONTRACT.md Rule 1: neither function ever raises):
 
 import logging
 import sys
+from typing import Optional
 
 # Configure module logger
 _logger = logging.getLogger(__name__)
