@@ -962,6 +962,7 @@ def take_screenshot(dry_run: bool = False) -> Tuple[bool, str]:
     if dry_run:
         return True, f"[DRY-RUN] Simulated screenshot saved to {dest}."
     pics_dir.mkdir(parents=True, exist_ok=True)
+    errors = []
     for cmd in (
         ["xfce4-screenshooter", "-f", "-s", str(dest)],
         ["gnome-screenshot", "-f", str(dest)],
@@ -973,7 +974,9 @@ def take_screenshot(dry_run: bool = False) -> Tuple[bool, str]:
             ok, out = _run_subcommand(cmd, timeout_sec=0.9)
             if ok:
                 return True, f"Screenshot saved to {dest}."
-            return False, f"Screenshot failed: {out}"
+            errors.append(f"{cmd[0]}: {out}")
+    if errors:
+        return False, f"Screenshot failed ({'; '.join(errors)})"
     return False, "No screenshot tool found (install xfce4-screenshooter, gnome-screenshot, grim, or scrot)."
 
 
