@@ -433,18 +433,29 @@ def launch_app(app_config: Dict[str, Any]) -> Tuple[bool, str]:
 
     # Try primary cmd
     cmd = app_config.get("cmd", [])
+    primary_err = None
     if cmd and shutil.which(cmd[0]):
-        return _spawn_detached(cmd)
+        ok, msg = _spawn_detached(cmd)
+        if ok:
+            return True, msg
+        primary_err = msg
 
     # Try fallback commands across distributions (Fedora, Arch, Debian, etc.)
     fallback_candidates = app_config.get("fallback_cmds", []) + app_config.get("fallbacks", [])
+    last_fb_err = None
     for fb_cmd in fallback_candidates:
         if fb_cmd and isinstance(fb_cmd, list) and shutil.which(fb_cmd[0]):
             ok, msg = _spawn_detached(fb_cmd)
-            if ok and cmd and fb_cmd[0] != cmd[0]:           # never swap programs silently
-                msg = f"{msg} ('{cmd[0]}' is not installed, so '{fb_cmd[0]}' was opened instead.)"
-            return ok, msg
+            if ok:
+                if cmd and fb_cmd[0] != cmd[0]:           # never swap programs silently
+                    msg = f"{msg} ('{cmd[0]}' is not installed, so '{fb_cmd[0]}' was opened instead.)"
+                return True, msg
+            last_fb_err = msg
 
+    if last_fb_err is not None:
+        return False, last_fb_err
+    if primary_err is not None:
+        return False, primary_err
     if cmd:
         return _spawn_detached(cmd)
     return False, "No executable command configured for this application."
@@ -1094,6 +1105,7 @@ def control_bluetooth(state: str = "status", lang: str = "en", dry_run: bool = F
     """Control or query Bluetooth via bluetoothctl / rfkill."""
     if dry_run:
         return True, (f"[DRY-RUN] Bluetooth {state}." if lang == "en" else f"[تجربة] البلوتوث: {state}.")
+    bt_err = ""
     if shutil.which("bluetoothctl"):
         if state in ("on", "off"):
             ok, out = _run_subcommand(["bluetoothctl", "power", state])
@@ -1101,19 +1113,22 @@ def control_bluetooth(state: str = "status", lang: str = "en", dry_run: bool = F
                 if lang == "ar":
                     return True, ("تم تشغيل البلوتوث." if state == "on" else "تم إيقاف البلوتوث.")
                 return True, f"Bluetooth turned {state}."
-            return False, out
-        ok, out = _run_subcommand(["bluetoothctl", "show"])
-        if ok:
-            powered = "on" if "Powered: yes" in out else "off"
-            return True, (f"حالة البلوتوث: {powered}." if lang == "ar" else f"Bluetooth is {powered}.")
-        return False, out
+            bt_err = out
+        else:
+            ok, out = _run_subcommand(["bluetoothctl", "show"])
+            if ok:
+                powered = "on" if "Powered: yes" in out else "off"
+                return True, (f"حالة البلوتوث: {powered}." if lang == "ar" else f"Bluetooth is {powered}.")
+            bt_err = out
     if shutil.which("rfkill") and state in ("on", "off"):
         cmd = ["rfkill", "unblock" if state == "on" else "block", "bluetooth"]
         ok, out = _run_subcommand(cmd)
         if ok:
             return True, (("تم تشغيل البلوتوث." if state == "on" else "تم إيقاف البلوتوث.") if lang == "ar" else f"Bluetooth turned {state}.")
         return False, out
-    return False, ("Bluetooth utility is not available." if lang == "en" else "أداة البلوتوث غير متوفرة.")
+    if bt_err:
+        return False, bt_err
+    return False, ("Bluetooth utility is not available." if lang == "en" else "أدوات البلوتوث غير متوفرة.")
 
 
 # ---------------------------------------------------------
