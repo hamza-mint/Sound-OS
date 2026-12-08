@@ -375,6 +375,7 @@ def handle(text, ask_yes_no, lang_hint=None, confidence=None):
             print(f"   • Result:   ✅ {msg} (completed in {cmd_time:.2f}s)")
             if intent == "exit_app":
                 should_exit = True
+                break
         else:
             all_success = False
             print(f"   • Result:   ❌ {msg} (failed in {cmd_time:.2f}s)")
