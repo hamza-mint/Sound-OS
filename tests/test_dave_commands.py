@@ -1,4 +1,4 @@
-"""Tests for Jarvis OS Groups 1-4 (parser, safety, LLM containment, and dry-run execution)."""
+"""Tests for Dave OS Groups 1-4 (parser, safety, LLM containment, and dry-run execution)."""
 import pytest
 
 from audio.wakeword import _classify, DIRECT_BLOCKED
@@ -50,27 +50,27 @@ from safety import check
     ("find file report.pdf", "find_file", {"query": "report.pdf"}),
     ("تليجرام ديسكتوب", "open_app", {"app": "telegram"}),
 ])
-def test_jarvis_bilingual_parsing(phrase, intent, expected_params):
+def test_dave_bilingual_parsing(phrase, intent, expected_params):
     out = parse(phrase)
     assert out["intent"] == intent, f"{phrase!r} -> {out}"
     assert out["params"] == expected_params
 
 
 @pytest.mark.parametrize("dangerous_intent", ["restart", "logout", "empty_trash"])
-def test_jarvis_dangerous_intents_require_confirm_and_blocked_from_llm_and_direct(dangerous_intent):
+def test_dave_dangerous_intents_require_confirm_and_blocked_from_llm_and_direct(dangerous_intent):
     assert dangerous_intent in DIRECT_BLOCKED
     assert _validate({"intent": dangerous_intent, "params": {}}) is None
     verdict = check({"intent": dangerous_intent, "params": {}, "lang": "en", "raw_text": dangerous_intent})
     assert verdict["decision"] == "confirm"
 
 
-def test_jarvis_risky_direct_commands_require_wake_word():
+def test_dave_risky_direct_commands_require_wake_word():
     assert _classify("restart computer")[0] == "needs_wake"
     assert _classify("empty trash")[0] == "needs_wake"
     assert _classify("log out")[0] == "needs_wake"
 
 
-def test_jarvis_dry_run_execution_and_live_info(monkeypatch, tmp_path):
+def test_dave_dry_run_execution_and_live_info(monkeypatch, tmp_path):
     monkeypatch.setenv("SOUNDOS_DRY_RUN", "1")
     for cmd in [
         {"intent": "restart", "params": {}, "lang": "en"},

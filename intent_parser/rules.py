@@ -584,7 +584,7 @@ _EXIT_EXTRA = re.compile(r"^(?:exit sound ?os|quit sound ?os|اقفل البرن
 
 
 
-# ---- Jarvis OS Group 1 & 2: Power/Session + Device Info/Connectivity ----
+# ---- Dave OS Group 1 & 2: Power/Session + Device Info/Connectivity ----
 _RESTART_EXACT = W(
     "اعاده تشغيل الجهاز", "اعاده تشغيل الكمبيوتر", "اعاده تشغيل اللاب", "اعاده تشغيل النظام",
     "رستر الجهاز", "رستر الكمبيوتر", "اعمل ريستارت", "ريستارت للجهاز", "ريستارت للكمبيوتر",
@@ -697,7 +697,7 @@ def r_bluetooth_toggle(t):
     return _r_toggle(t, _BT_OBJ, "bluetooth_toggle")
 
 
-# ---- Jarvis OS Group 3 & 4: Set Volume/Brightness %, Media, Windows, Notes, Timer, Trash, Find, Desktop Apps ----
+# ---- Dave OS Group 3 & 4: Set Volume/Brightness %, Media, Windows, Notes, Timer, Trash, Find, Desktop Apps ----
 _AR_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
 _AR_NUM_WORDS = {
     "واحد": 1, "واحده": 1, "دقيقه": 1, "ثانيه": 1, "ساعه": 1,
