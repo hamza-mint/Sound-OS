@@ -15,6 +15,7 @@ Contract:
 import math
 import os
 import re
+import threading
 import time
 
 import numpy as np
@@ -62,6 +63,7 @@ class SpeechToText:
         cpu_threads=0 -> library default; measure on your machine
         (on a Ryzen 5 1600 explicit values 3-6 were tried)."""
         t0 = time.perf_counter()
+        self._tls = threading.local()
         self.model = WhisperModel(model_size, device="cpu",
                                   compute_type="int8", cpu_threads=cpu_threads)
         self.load_seconds = time.perf_counter() - t0
@@ -166,8 +168,35 @@ class SpeechToText:
         sep = "، " if re.search(r"[\u0621-\u064A]", text) else ", "
         return sep.join(kept)
 
-    # ---------- confidence ----------
-    last_confidence = None       # 0..1 for the LAST transcribe() call, or None when Whisper gave no numbers
+    # ---------- per-thread confidence & candidates ----------
+    def _tls_state(self):
+        if not hasattr(self, "_tls"):
+            self._tls = threading.local()
+        return self._tls
+
+    @property
+    def last_confidence(self):
+        return getattr(self._tls_state(), "last_confidence", None)
+
+    @last_confidence.setter
+    def last_confidence(self, value):
+        self._tls_state().last_confidence = value
+
+    @property
+    def last_candidates(self):
+        return getattr(self._tls_state(), "last_candidates", [])
+
+    @last_candidates.setter
+    def last_candidates(self, value):
+        self._tls_state().last_candidates = value
+
+    @property
+    def _decode_conf(self):
+        return getattr(self._tls_state(), "_decode_conf", 0.0)
+
+    @_decode_conf.setter
+    def _decode_conf(self, value):
+        self._tls_state()._decode_conf = value
 
     @staticmethod
     def _confidence(segments):
