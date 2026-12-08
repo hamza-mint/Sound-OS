@@ -546,7 +546,7 @@ def _wait_phrase_or_enter() -> bool:
 
             # Continuously adapt background noise floor while idle, bounded to safe range [200.0, 800.0]
             if not started and level < threshold * 1.5:
-                threshold = min(800.0, max(200.0, 0.98 * threshold + 0.02 * max(level * 1.5, 200.0)))
+                threshold = min(500.0, max(180.0, 0.98 * threshold + 0.02 * max(level * 1.5, 180.0)))
                 # Also collect noise frames for ongoing noise profile
                 if len(noise_frames) < 50:
                     noise_frames.append(block_np)
@@ -573,7 +573,7 @@ def _wait_phrase_or_enter() -> bool:
             # Utterance finished on trailing silence (~360 ms, configurable) or max duration (~2.2 s)
             wake_max_sec = get_wake_max_seconds()
             max_frames = int(wake_max_sec * 1000 / BLOCK_MS)
-            wake_silence_blocks = int(os.environ.get("SOUNDOS_WAKE_SILENCE_BLOCKS", "10"))
+            wake_silence_blocks = int(os.environ.get("SOUNDOS_WAKE_SILENCE_BLOCKS", "7"))
             if silent_run >= wake_silence_blocks or len(speech_frames) >= max_frames:
                 # Discard ultra-short click/noise spikes (< 240 ms = 8 blocks)
                 if len(speech_frames) >= 8:

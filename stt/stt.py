@@ -283,7 +283,7 @@ class SpeechToText:
             # clips): 31/32 false wakes ("Hey Dave, Dave.") with VAD off, 0/32 with VAD on, while the 15 spoken
             # "hey dave" clips were still all detected. Real session logs showed the same repeated false wakes.
             vad_filter=True,
-            vad_parameters=dict(min_speech_duration_ms=200, min_silence_duration_ms=100),
+            vad_parameters=dict(min_speech_duration_ms=120, min_silence_duration_ms=100),
         )
         text = " ".join(s.text.strip() for s in segments).strip()
         if self._is_repetitive(text) or self.has_foreign_script(text) or self.is_hallucination(text):
