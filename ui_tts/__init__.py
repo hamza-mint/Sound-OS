@@ -2,11 +2,20 @@
 
 import collections
 import difflib
+import logging
 import os
 import re
 import subprocess
 import threading
 import time
+
+_logger = logging.getLogger("soundos.ui_tts")
+_last_tts_error: str | None = None
+
+
+def get_last_tts_error() -> str | None:
+    """Return the last TTS failure message (if any), keeping command execution status separate."""
+    return _last_tts_error
 
 def _background_warmup():
     """Load English & Arabic Piper models in-memory and warm up top essential replies."""
@@ -26,8 +35,11 @@ def _background_warmup():
     except Exception:
         pass
 
+_warmup_thread = None
 try:
-    threading.Thread(target=_background_warmup, daemon=True).start()
+    if os.environ.get("SOUNDOS_NO_WARMUP") != "1" and "PYTEST_CURRENT_TEST" not in os.environ:
+        _warmup_thread = threading.Thread(target=_background_warmup, daemon=True)
+        _warmup_thread.start()
 except Exception:
     pass
 
@@ -109,8 +121,10 @@ def speak(text: str, lang: str = None) -> None:
     """Dave says `text` out loud, and in his speech bubble. Returns at once; the speech
     plays in the background with near-zero latency. Never raises.
     """
+    global _last_tts_error
     if not text:
         return
+    _last_tts_error = None
     try:
         print(f"[ui_tts.speak:{lang}] {text}", flush=True)
     except Exception:
@@ -138,8 +152,11 @@ def speak(text: str, lang: str = None) -> None:
         if dave_voice.speak(target_text, voice_lang):
             _RECENT.append((_norm_words(target_text), time.monotonic()))     # what is REALLY played
             return
-    except Exception:
-        pass
+        _last_tts_error = "TTS backend unavailable."
+        _logger.warning(_last_tts_error)
+    except Exception as exc:
+        _last_tts_error = f"{type(exc).__name__}: {exc}"
+        _logger.warning("TTS speak failed: %s", _last_tts_error)
 
 
 def set_language(lang: str) -> None:
@@ -218,7 +235,7 @@ def play_wake_sound() -> None:
 try:
     from .dave_desktop import (
         start,
-        stop,
+        stop as _desktop_stop,
         on_wake,
         on_heard,
         on_done,
@@ -251,7 +268,26 @@ except Exception:
     def set_mouth(*args, **kwargs) -> None:
         pass
 
+def stop() -> None:
+    """Stop voice playback cleanly before shutting down Dave desktop UI. Never raises."""
+    try:
+        from . import dave_voice
+        dave_voice.shutdown()
+    except Exception:
+        pass
+    try:
+        if _warmup_thread is not None and _warmup_thread.is_alive():
+            _warmup_thread.join(timeout=0.5)
+    except Exception:
+        pass
+    try:
+        _desktop_stop()
+    except Exception:
+        pass
+
+
 __all__ = [
+    "get_last_tts_error",
     "notify",
     "speak",
     "play_wake_ack",

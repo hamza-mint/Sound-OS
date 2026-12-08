@@ -17,11 +17,29 @@
     "web_search",
     "play_media",
     "send_message",
-    "exit_app"
+    "exit_app",
+    "sleep",
+    "lock_screen",
+    "screenshot",
+    "get_time",
+    "get_battery",
+    "system_status",
+    "wifi_toggle",
+    "bluetooth_toggle",
+    "set_volume",
+    "set_brightness",
+    "media_control",
+    "window_control",
+    "take_note",
+    "set_timer",
+    "find_file"
   ],
   "dangerous_intents": [
     "delete_file",
-    "shutdown"
+    "shutdown",
+    "restart",
+    "logout",
+    "empty_trash"
   ],
   "blocked_intents": [],
   "blocked_apps": [

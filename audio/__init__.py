@@ -119,4 +119,21 @@ def get_pending_audio():
         return None
 
 
-__all__ = ["wait_for_wake_word", "record_utterance", "record_wake_clip", "get_pending_command", "get_pending_audio"]
+def get_pending_meta() -> Optional[dict]:
+    """Retrieve and clear STT metadata (lang, confidence) for get_pending_command(), or None."""
+    try:
+        from .wakeword import get_pending_meta as _impl
+        return _impl()
+    except Exception as exc:
+        _log(f"get_pending_meta error: {exc}", logging.ERROR)
+        return None
+
+
+__all__ = [
+    "wait_for_wake_word",
+    "record_utterance",
+    "record_wake_clip",
+    "get_pending_command",
+    "get_pending_audio",
+    "get_pending_meta",
+]

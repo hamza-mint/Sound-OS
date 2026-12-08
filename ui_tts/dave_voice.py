@@ -75,6 +75,7 @@ _lock = threading.Lock()
 _worker = None
 _pending = 0           # utterances waiting or playing
 _gen = 0               # bumps on stop_speaking(): anything older gets dropped
+_current_audio = None  # active _Audio instance for clean shutdown
 _listeners = []        # extra functions that want the mouth level, e.g. a demo
 _warned = set()
 _warm_lock = threading.Lock()   # warm-up phrases are made one at a time
@@ -551,11 +552,14 @@ def _bubble(text, seconds):
 
 
 def _play(samples_path, samples, rate, gen, text=""):
+    global _current_audio
     seconds = len(samples) / rate
     env = mouth_envelope(samples, rate)
     audio = _Audio(samples_path, seconds)
     if not audio.alive():
         return
+    with _lock:
+        _current_audio = audio
     _bubble(text, seconds + 0.3)
     t0 = time.perf_counter()
     try:
@@ -564,6 +568,9 @@ def _play(samples_path, samples, rate, gen, text=""):
             _mouth(env[i] if 0 <= i < len(env) else 0.0)
             time.sleep(0.016)
     finally:
+        with _lock:
+            if _current_audio is audio:
+                _current_audio = None
         if gen != _gen:
             audio.stop()                                 # interrupted by stop_speaking()
         _mouth(0.0)
@@ -722,9 +729,27 @@ def stop_speaking() -> None:
     global _gen
     try:
         _gen += 1
+        with _lock:
+            cur = _current_audio
+        if cur is not None:
+            cur.stop()
         fn = getattr(_dave_desktop(), "hush", None)
         if callable(fn):
             fn()
+    except Exception:
+        pass
+
+
+def shutdown(timeout: float = 0.5) -> None:
+    """Gracefully stop active playback and wait briefly for the worker to go idle before exit."""
+    try:
+        stop_speaking()
+        deadline = time.monotonic() + max(0.0, float(timeout))
+        while time.monotonic() < deadline:
+            with _lock:
+                if _pending <= 0:
+                    break
+            time.sleep(0.02)
     except Exception:
         pass
 

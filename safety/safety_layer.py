@@ -87,7 +87,7 @@ class SafetyLayer:
             "safe_directories",
             ["~", "~/Desktop", "~/Documents", "~/Downloads", "~/SoundOS_Files"]
         )
-        self.safe_directories = [os.path.abspath(os.path.expanduser(d)) for d in raw_dirs]
+        self.safe_directories = [os.path.realpath(os.path.expanduser(d)) for d in raw_dirs]
 
         # قاموس لحفظ وقت آخر تنفيذ لكل أمر خطير لتطبيق الـ Cooldown
         self.last_dangerous_time: Dict[str, float] = {}
@@ -115,9 +115,13 @@ class SafetyLayer:
             "safe_intents": [
                 "open_app", "close_app", "volume_up", "volume_down", "mute", "unmute",
                 "brightness_up", "brightness_down", "create_file", "open_folder",
-                "web_search", "play_media", "send_message", "exit_app"
+                "web_search", "play_media", "send_message", "exit_app",
+                "sleep", "lock_screen", "screenshot", "get_time", "get_battery",
+                "wifi_toggle", "bluetooth_toggle",
+                "set_volume", "set_brightness", "media_control", "window_control",
+                "take_note", "set_timer", "find_file"
             ],
-            "dangerous_intents": ["delete_file", "shutdown"],
+            "dangerous_intents": ["delete_file", "shutdown", "restart", "logout", "empty_trash"],
             "blocked_intents": [],
             "blocked_apps": [
                 "rm", "dd", "mkfs", "sudo", "su", "bash", "sh", "chmod",
@@ -135,25 +139,51 @@ class SafetyLayer:
             ]
         }
 
-    def _is_safe_path(self, target_path: str) -> bool:
-        """منع ثغرات Path Traversal (مثل ../../etc) وحصر التعامل داخل المجلدات والملفات الآمنة فقط.
-        Also resolves symlinks to prevent symlink-based escape attacks."""
-        if not target_path or ".." in target_path or "\\" in target_path:
+    @staticmethod
+    def _delete_sandbox_dirs() -> list[str]:
+        """Strict sandbox directories allowed for explicit delete_file paths."""
+        return [
+            os.path.realpath(os.path.expanduser("~/SoundOS_Files")),
+            os.path.realpath("/tmp/sound_os_workspace"),
+        ]
+
+    @staticmethod
+    def _in_created_registry(real_target: str) -> bool:
+        base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+        reg_path = os.path.join(base, "soundos", "created_files.json")
+        try:
+            with open(reg_path, "r", encoding="utf-8") as f:
+                created = {os.path.realpath(str(p)) for p in json.load(f)}
+            return real_target in created
+        except (OSError, json.JSONDecodeError):
             return False
 
-        # 1. الأسماء البسيطة للملفات (تنفذ داخل ~/SoundOS_Files/ بأمان)
-        clean_name = os.path.basename(target_path).strip()
-        if clean_name == target_path.strip() and not os.path.isabs(target_path):
+    def _is_safe_path(self, target_path: str, intent: Optional[str] = None) -> bool:
+        """منع ثغرات Path Traversal (مثل ../../etc) وحصر التعامل داخل المجلدات والملفات الآمنة فقط.
+        Also resolves symlinks to prevent symlink-based escape attacks."""
+        if not target_path or "\x00" in target_path or ".." in target_path or "\\" in target_path:
+            return False
+
+        stripped = target_path.strip()
+        # 1. الأسماء البسيطة للملفات (تتحقق طبقة التنفيذ من الـ sandbox أو سجل الإنشاء)
+        clean_name = os.path.basename(stripped)
+        if clean_name == stripped and not os.path.isabs(stripped) and "/" not in stripped and "~" not in stripped:
             return True
 
         # 2. المجلدات القياسية (canonical folder names)
-        if target_path.strip().lower() in CANONICAL_FOLDERS:
+        if intent != "delete_file" and stripped.lower() in CANONICAL_FOLDERS:
             return True
 
         # 3. المسارات الكاملة داخل المجلدات الآمنة - resolve symlinks first
-        abs_target = os.path.abspath(os.path.expanduser(target_path))
-        # Resolve any symlinks to prevent symlink-based path traversal
+        abs_target = os.path.abspath(os.path.expanduser(stripped))
         real_target = os.path.realpath(abs_target)
+        if intent == "delete_file":
+            if self._in_created_registry(real_target):
+                return True
+            return any(
+                real_target == d or real_target.startswith(d + os.sep)
+                for d in self._delete_sandbox_dirs()
+            )
         return any(
             real_target == safe_dir or real_target.startswith(safe_dir + os.sep)
             for safe_dir in self.safe_directories
@@ -169,8 +199,12 @@ class SafetyLayer:
             app = str(params.get("app", "")).strip().lower()
             if not app:
                 return False, f"Missing 'app' parameter for intent '{intent}'."
-            if app in self.blocked_apps or app not in self.allowed_apps:
+            if app in self.blocked_apps:
                 return False, f"App '{app}' is blacklisted/not allowed."
+            if app not in self.allowed_apps:
+                from executor.actions import discover_desktop_app
+                if intent != "open_app" or discover_desktop_app(app) is None:
+                    return False, f"App '{app}' is blacklisted/not allowed."
 
         # 2. فحص المسارات في أوامر الملفات والمجلدات
         elif intent in {"create_file", "delete_file", "open_folder"}:
@@ -185,8 +219,47 @@ class SafetyLayer:
             if not raw_path:
                 return False, f"Missing name/path parameter for intent '{intent}'."
 
-            if not self._is_safe_path(raw_path):
+            if not self._is_safe_path(raw_path, intent=intent):
                 return False, f"Security violation: Path '{raw_path}' is outside safe directories."
+
+        elif intent in {"wifi_toggle", "bluetooth_toggle"}:
+            state = str(params.get("state", "status")).strip().lower()
+            if state not in {"on", "off", "status"}:
+                return False, f"Invalid state '{state}' for '{intent}'."
+
+        elif intent in {"set_volume", "set_brightness"}:
+            try:
+                lvl = int(params.get("level"))
+            except (TypeError, ValueError):
+                return False, f"Missing or invalid 'level' parameter for '{intent}'."
+            if lvl < 0 or lvl > 100:
+                return False, f"Level '{lvl}' out of range (0..100)."
+
+        elif intent == "media_control":
+            if str(params.get("action", "")).strip().lower() not in {"play_pause", "next", "previous", "stop"}:
+                return False, "Invalid 'action' for media_control."
+
+        elif intent == "window_control":
+            if str(params.get("action", "")).strip().lower() not in {"minimize", "maximize", "switch", "show_desktop"}:
+                return False, "Invalid 'action' for window_control."
+
+        elif intent == "take_note":
+            note = str(params.get("text", "")).strip()
+            if not note or len(note) > 1000:
+                return False, "Missing or invalid 'text' for take_note."
+
+        elif intent == "set_timer":
+            try:
+                secs = int(params.get("seconds"))
+            except (TypeError, ValueError):
+                return False, "Missing or invalid 'seconds' for set_timer."
+            if secs <= 0 or secs > 86400:
+                return False, "Timer seconds out of range (1..86400)."
+
+        elif intent == "find_file":
+            q = str(params.get("query", "")).strip()
+            if not q or ".." in q or "/" in q or "\\" in q:
+                return False, "Invalid or unsafe 'query' for find_file."
 
         return True, "Parameters are valid and safe."
 
@@ -331,6 +404,12 @@ class SafetyLayer:
                 # ب) معيار CONTRACT.md: إرجاع decision="confirm" لـ main.py ليسأل المستخدم
                 if intent == "shutdown":
                     confirm_prompt = "Shut down computer? Yes or no." if lang == "en" else "هل تريد إيقاف تشغيل الكمبيوتر؟"
+                elif intent == "restart":
+                    confirm_prompt = "Restart computer? Yes or no." if lang == "en" else "هل تريد إعادة تشغيل الكمبيوتر؟"
+                elif intent == "logout":
+                    confirm_prompt = "Log out of your session? Yes or no." if lang == "en" else "هل تريد تسجيل الخروج من الجلسة؟"
+                elif intent == "empty_trash":
+                    confirm_prompt = "Empty the trash permanently? Yes or no." if lang == "en" else "هل تريد تفريغ سلة المهملات نهائياً؟"
                 else:
                     confirm_prompt = "Are you sure?" if lang == "en" else "متأكد؟"
                 logger.info(f"CONFIRM_REQUIRED | intent={intent} | prompt='{confirm_prompt}'")

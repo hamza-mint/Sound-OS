@@ -99,6 +99,7 @@ APPS = {   # canonical name (what the executor receives) -> spoken aliases
     "editor":     ["محرر النصوص", "محرر نصوص", "محرر", "نوت باد", "نوتباد", "text editor", "editor", "notepad", "gedit", "mousepad"],
     "vlc":        ["vlc", "فلك", "في ال سي", "مشغل الفيديو", "مشغل الميديا", "media player"],
     "settings":   ["اعدادات", "اعدادات النظام", "سيتنجز", "سيتنغز", "settings", "preferences"],
+    "code":       ["في اس كود", "فجوال ستوديو كود", "فيجوال ستوديو كود", "vs code", "vscode", "visual studio code", "code"],
 
 }
 FOLDERS = {
@@ -276,7 +277,7 @@ UNMUTE_NAME = W("فك الكتم", "فك كتم", "الغي الكتم", "الغ
                 "turn on audio", "turn sound back on", "restore sound", "unsilence")
 MUTE_NAME = W("اكتم", "كتم", "تكتم", "mute", "silence", "من غير صوت", "بدون صوت")
 MUTE_VERB = W("اقفل", "قفل", "تقفل", "طفي", "اطفي", "وقف", "stop", "turn off", "switch off")
-DANGEROUS = {"shutdown", "delete_file"}      # only an exact rule may return these, never the fuzzy pass
+DANGEROUS = {"shutdown", "delete_file", "restart", "logout", "empty_trash"}      # only an exact rule may return these, never the fuzzy pass
 
 def r_web_search(t):
     for m in re.finditer(SEARCH, t):
@@ -581,6 +582,258 @@ EXIT_PHRASES = W(
 _EXIT_EXTRA = re.compile(r"^(?:exit sound ?os|quit sound ?os|اقفل البرنامج)$")
 
 
+
+
+# ---- Jarvis OS Group 1 & 2: Power/Session + Device Info/Connectivity ----
+_RESTART_EXACT = W(
+    "اعاده تشغيل الجهاز", "اعاده تشغيل الكمبيوتر", "اعاده تشغيل اللاب", "اعاده تشغيل النظام",
+    "رستر الجهاز", "رستر الكمبيوتر", "اعمل ريستارت", "ريستارت للجهاز", "ريستارت للكمبيوتر",
+    "restart computer", "restart the computer", "restart pc", "restart the pc",
+    "restart system", "restart the system", "reboot", "reboot computer", "reboot system",
+)
+_SLEEP_EXACT = W(
+    "وضع السكون", "نيم الجهاز", "نيم الكمبيوتر", "حط الجهاز في السكون", "سكون",
+    "sleep mode", "put computer to sleep", "put the computer to sleep", "suspend computer", "suspend system",
+)
+_LOCK_EXACT = W(
+    "اقفل الشاشه", "قفل الشاشه", "لووك سكرين", "لوك سكرين", "اقفل القفل",
+    "lock screen", "lock the screen", "lock computer", "lock the computer", "lock pc",
+)
+_LOGOUT_EXACT = W(
+    "تسجيل الخروج", "سجل خروج", "اخرج من الحساب", "اقفل الجلسه",
+    "log out", "logout", "sign out",
+)
+_SCREENSHOT_EXACT = W(
+    "لقطه شاشه", "خد لقطه شاشه", "صور الشاشه", "سكرين شوت", "خد سكرين شوت", "التقط الشاشه",
+    "take a screenshot", "take screenshot", "screenshot", "capture screen", "capture the screen",
+)
+_TIME_EXACT = W(
+    "الساعه كام", "كام الساعه", "الوقت كام", "الساعه الان", "التاريخ كام", "تاريخ النهارده", "النهارده كام",
+    "النهارده ايه", "الساعه والتاريخ",
+    "what time is it", "what is the time", "whats the time", "current time", "tell me the time",
+    "what is the date", "whats the date", "what date is it", "todays date", "today date",
+)
+_BATTERY_EXACT = W(
+    "نسبه البطاريه", "البطاريه كام", "الشاحن واصل", "حاله البطاريه", "شحن البطاريه", "البطاريه فيها كام",
+    "battery level", "battery status", "battery percentage", "how much battery", "is it charging", "check battery",
+)
+_SYS_STATUS_EXACT = W(
+    "حاله الجهاز", "حاله النظام", "استهلاك الرامات", "استهلاك الرام", "استهلاك المعالج",
+    "المساحه الفاضيه", "معلومات الجهاز", "مواصفات الجهاز", "اداء الجهاز",
+    "system status", "device status", "cpu usage", "ram usage", "memory usage", "disk space", "free space",
+)
+_WIFI_OBJ = W("واي فاي", "الواي فاي", "وايفاي", "الوايفاي", "wifi", "wi fi", "wi-fi")
+_BT_OBJ = W("بلوتوث", "البلوتوث", "bluetooth")
+_NET_ON = W("شغل", "افتح", "فعل", "turn on", "enable", "switch on", "open")
+_NET_OFF = W("اقفل", "طفي", "اطفي", "عطل", "turn off", "disable", "switch off", "close")
+_NET_STATUS = W("حاله", "status", "check", "is")
+
+
+def r_restart(t):
+    if has(_RESTART_EXACT, t):
+        return ("restart", {})
+    return None
+
+
+def r_logout(t):
+    if has(_LOGOUT_EXACT, t):
+        return ("logout", {})
+    return None
+
+
+def r_sleep(t):
+    if has(_SLEEP_EXACT, t):
+        return ("sleep", {})
+    return None
+
+
+def r_lock_screen(t):
+    if has(_LOCK_EXACT, t):
+        return ("lock_screen", {})
+    return None
+
+
+def r_screenshot(t):
+    if has(_SCREENSHOT_EXACT, t):
+        return ("screenshot", {})
+    return None
+
+
+def r_get_time(t):
+    if has(_TIME_EXACT, t):
+        return ("get_time", {})
+    return None
+
+
+def r_get_battery(t):
+    if has(_BATTERY_EXACT, t):
+        return ("get_battery", {})
+    return None
+
+
+def r_system_status(t):
+    if has(_SYS_STATUS_EXACT, t):
+        return ("system_status", {})
+    return None
+
+
+def _r_toggle(t, obj_pat, intent_name):
+    if not has(obj_pat, t):
+        return None
+    if has(_NET_OFF, t):
+        return (intent_name, {"state": "off"})
+    if has(_NET_ON, t):
+        return (intent_name, {"state": "on"})
+    if has(_NET_STATUS, t):
+        return (intent_name, {"state": "status"})
+    return None
+
+
+def r_wifi_toggle(t):
+    return _r_toggle(t, _WIFI_OBJ, "wifi_toggle")
+
+
+def r_bluetooth_toggle(t):
+    return _r_toggle(t, _BT_OBJ, "bluetooth_toggle")
+
+
+# ---- Jarvis OS Group 3 & 4: Set Volume/Brightness %, Media, Windows, Notes, Timer, Trash, Find, Desktop Apps ----
+_AR_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
+_AR_NUM_WORDS = {
+    "واحد": 1, "واحده": 1, "دقيقه": 1, "ثانيه": 1, "ساعه": 1,
+    "اتنين": 2, "اثنين": 2, "دقيقتين": 2, "ثانيتين": 2, "ساعتين": 2,
+    "تلاته": 3, "ثلاثه": 3, "تلات": 3, "ثلاث": 3,
+    "اربعه": 4, "اربع": 4, "خمسه": 5, "خمس": 5, "سته": 6, "ست": 6,
+    "سبعه": 7, "سبع": 7, "تمانيه": 8, "ثمانيه": 8, "تسعه": 9, "تسع": 9, "عشره": 10, "عشر": 10,
+    "نص": 30, "ربع": 15,
+}
+_EMPTY_TRASH_EXACT = W(
+    "فرغ سله المهملات", "فضي سله المهملات", "امسح سله المهملات", "فرغ السله", "فضي السله",
+    "نظف سله المهملات", "empty trash", "empty the trash", "empty recycle bin", "clear trash",
+)
+_MEDIA_PAUSE = W("وقف الاغنيه", "كمل الاغنيه", "ايقاف مؤقت", "استئناف", "وقف الموسيقي", "كمل الموسيقي",
+                 "pause music", "pause media", "pause video", "resume music", "resume media", "play pause")
+_MEDIA_NEXT = W("الاغنيه اللي بعدها", "الفيديو اللي بعده", "التراك اللي بعده", "هات اللي بعده",
+                "next song", "next track", "next video", "skip track", "skip song")
+_MEDIA_PREV = W("الاغنيه اللي قبلها", "الفيديو اللي قبله", "التراك اللي قبله", "هات اللي قبله", "رجع الاغنيه",
+                "previous song", "previous track", "previous video", "prev track")
+_MEDIA_STOP = W("وقف الميديا", "اقفل الميديا", "stop media", "stop playback")
+_WIN_MIN = W("صغر النافذه", "نزل النافذه", "صغر الشباك", "minimize window", "minimize the window", "minimize")
+_WIN_MAX = W("كبر النافذه", "وسع النافذه", "كبر الشباك", "maximize window", "maximize the window", "maximize")
+_WIN_SWITCH = W("النافذه اللي بعدها", "بدل النافذه", "غير النافذه", "switch window", "next window", "alt tab")
+_WIN_DESKTOP = W("انزل لسطح المكتب", "صغر كل النوافذ", "صغر كل الشاشات", "show desktop", "minimize all windows")
+_TELEGRAM_DESKTOP = W("تليجرام ديسكتوب", "تليغرام ديسكتوب", "تطبيق تليجرام", "telegram desktop", "desktop telegram")
+
+
+def _extract_percent(t):
+    s = t.translate(_AR_DIGITS)
+    m = re.search(r"\b(\d{1,3})\s*(?:%|في الميه|بالمائه|percent)?", s)
+    if not m:
+        return None
+    val = int(m.group(1))
+    return val if 0 <= val <= 100 else None
+
+
+def r_set_volume(t):
+    if not has(VOL_OBJ, t):
+        return None
+    pct = _extract_percent(t)
+    if pct is None:
+        return None
+    return ("set_volume", {"level": pct})
+
+
+def r_set_brightness(t):
+    if not has(BRI_OBJ, t):
+        return None
+    pct = _extract_percent(t)
+    if pct is None:
+        return None
+    return ("set_brightness", {"level": pct})
+
+
+def r_empty_trash(t):
+    if has(_EMPTY_TRASH_EXACT, t):
+        return ("empty_trash", {})
+    return None
+
+
+def r_media_control(t):
+    if has(_MEDIA_NEXT, t):
+        return ("media_control", {"action": "next"})
+    if has(_MEDIA_PREV, t):
+        return ("media_control", {"action": "previous"})
+    if has(_MEDIA_STOP, t):
+        return ("media_control", {"action": "stop"})
+    if has(_MEDIA_PAUSE, t):
+        return ("media_control", {"action": "play_pause"})
+    return None
+
+
+def r_window_control(t):
+    if has(_WIN_DESKTOP, t):
+        return ("window_control", {"action": "show_desktop"})
+    if has(_WIN_MIN, t):
+        return ("window_control", {"action": "minimize"})
+    if has(_WIN_MAX, t):
+        return ("window_control", {"action": "maximize"})
+    if has(_WIN_SWITCH, t):
+        return ("window_control", {"action": "switch"})
+    return None
+
+
+def r_take_note(t):
+    m = re.search(
+        r"^(?:سجل ملاحظه|اكتب ملاحظه|خد ملاحظه|احفظ ملاحظه|ملاحظه جديده|take a note|save a note|add note|note that)\s+(.+)$",
+        t,
+    )
+    if not m:
+        return None
+    txt = m.group(1).strip(" .")
+    return ("take_note", {"text": txt}) if txt else None
+
+
+def r_set_timer(t):
+    s = t.translate(_AR_DIGITS)
+    if not re.search(r"\b(?:فكرني|نبهني|مؤقت|تايمر|timer|remind me|alarm)\b", s):
+        return None
+    m = re.search(r"\b(\d{1,4})\s*(?:ثانيه|ثواني|second|seconds|sec|secs|s|دقيقه|دقايق|دقائق|minute|minutes|min|mins|m|ساعه|ساعات|hour|hours|hr|hrs|h)\b", s)
+    secs = None
+    if m:
+        num = int(m.group(1))
+        unit = m.group(0).split()[-1]
+        if unit.startswith(("دق", "min", "m")):
+            secs = num * 60
+        elif unit.startswith(("سا", "h")):
+            secs = num * 3600
+        else:
+            secs = num
+    else:
+        for w, val in _AR_NUM_WORDS.items():
+            if re.search(r"\b" + re.escape(w) + r"\b", s):
+                if w in ("دقيقه", "دقيقتين") or re.search(r"\b(?:دقيقه|دقايق|دقائق|minute|minutes)\b", s):
+                    secs = val * 60
+                elif w in ("ساعه", "ساعتين") or re.search(r"\b(?:ساعه|ساعات|hour|hours)\b", s):
+                    secs = val * 3600
+                else:
+                    secs = val
+                break
+    if not secs or secs <= 0:
+        return None
+    return ("set_timer", {"seconds": secs, "label": ""})
+
+
+def r_find_file(t):
+    m = re.search(
+        r"^(?:دور علي ملف|دورلي علي ملف|ابحث عن ملف|فين ملف|لاقي ملف|find file|find the file|search for file|locate file)\s+(.+)$",
+        t,
+    )
+    if not m:
+        return None
+    q = _clean_name(m.group(1))
+    return ("find_file", {"query": q}) if q else None
+
+
 def r_exit_app(t):
     s = t.strip()
     if re.fullmatch(EXIT_PHRASES, s) or _EXIT_EXTRA.fullmatch(s):
@@ -591,16 +844,36 @@ def r_exit_app(t):
 def r_open_app(t):
     if has(CLOSE, t):
         return None
+    if has(_TELEGRAM_DESKTOP, t):
+        return ("open_app", {"app": "telegram"})
     app = _find_alias(APPS, t)
     if app and (has(OPEN_ANY, t) or (len(t.split()) <= 3 and _only_app_words(t))):
         return ("open_app", {"app": app})
     app = _only_entity(t, APPS)                                 # bare "firefox" / "the browser"
     if app:
         return ("open_app", {"app": app})
+    # Fallback: explicit open <app> for an actually installed .desktop application
+    m_open = re.match(r"^(?:" + OPEN_ANY + r")\s+(.+)$", t)
+    if m_open:
+        cand = _strip_lead(m_open.group(1), {"the", "a", "an", "app", "application", "program", "برنامج", "تطبيق"})
+        if cand:
+            try:
+                from executor.actions import discover_desktop_app
+                if discover_desktop_app(cand) is not None:
+                    return ("open_app", {"app": cand})
+            except Exception:
+                pass
 
 
-RULES = [r_web_search,       # strong, anchored verb; checked first so "search how to delete a file" is safe
-         r_shutdown, r_delete_file,                              # dangerous before harmless
+RULES = [r_find_file,        # explicit file-search cue ("دور علي ملف" / "find file") before generic web_search
+         r_web_search,       # strong, anchored verb; checked before delete_file so "search how to delete a file" is safe
+         r_shutdown, r_restart, r_logout, r_empty_trash, r_delete_file,  # dangerous before harmless
+         r_take_note, r_set_timer,
+         r_media_control, r_window_control,
+         r_set_volume, r_set_brightness,
+         r_lock_screen, r_sleep, r_screenshot,
+         r_wifi_toggle, r_bluetooth_toggle,
+         r_get_time, r_get_battery, r_system_status,
          r_unmute, r_mute, r_brightness, r_volume,
          r_create_file, r_open_folder, r_play_media,
          r_send_message, r_open_website, r_close_app, r_open_app,
@@ -648,7 +921,7 @@ def _prepare(raw):
     t = re.sub(r"\b(?:بلسن|باي\s*سن|بيسون|بايسون|بيشن|بيثون|بايزون)\b", "python", t)
     t = re.sub(r"\b(?:وردفايي|وردفاي|وردفايل)\b", "word file", t)
     t = re.sub(r"\bjason\s+fail\b", "json file", t)
-    t = re.sub(r"\b(?:فايل|فايي|فاي)\b", "file", t)
+    t = re.sub(r"(?<!واي\s)(?<!الواي\s)\b(?:فايل|فايي|فاي)\b", "file", t)
     t = re.sub(
         r"\b(?:كريات|قريه|تريد)\s+(?=(?:python|json|جيس|جيسن|جيسون|file|ملف|ملفات|وورد|ورد|اكسل|تيكست|تكست|word|excel|text)\b)",
         "create ",

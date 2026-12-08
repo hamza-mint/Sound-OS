@@ -1,11 +1,10 @@
-# Sound OS - Core Requirements
-pytest>=7.0.0
-faster-whisper>=1.0.0
-sounddevice>=0.4.6
-soundfile>=0.12.0
-numpy>=1.24.0
-scipy>=1.10.0
-pillow>=10.0.0
-piper-tts
+# Sound OS - Core Runtime Requirements (Python 3.10+ / 3.12 CI)
+faster-whisper>=1.0.0,<2.0.0
+sounddevice>=0.4.6,<1.0.0
+soundfile>=0.12.0,<1.0.0
+numpy>=1.24.0,<3.0.0
+scipy>=1.10.0,<2.0.0
+pillow>=10.0.0,<14.0.0
+piper-tts>=1.2.0,<2.0.0
 # Optional (not required): openwakeword  # wake-word model; without it the phrase/Enter fallback is used
-PySide6-Essentials>=6.5
+PySide6-Essentials>=6.5.0,<7.0.0

@@ -115,14 +115,16 @@ def transcribe(wav_path: str, lang_hint: str | None = None) -> dict:
     try:
         model = get_model()
         text, lang = model.transcribe(wav_path, language=lang_hint)
-        primary_text = text
+        primary_text, primary_lang = text, lang
         conf = getattr(model, "last_confidence", None)      # from THIS decode only (recovery below decodes again)
+        recovered = False
 
         # Cross-language & prompt-echo recovery: verify prompt-matched Arabic output against
         # prompt-free audio and try the alternative language when accented/English commands fail.
         if lang_hint is None:
             try:
                 text, lang = _recover_transcript(model, wav_path, text, lang)
+                recovered = (text != primary_text) or (lang != primary_lang)
             except Exception:
                 pass
 
@@ -131,18 +133,20 @@ def transcribe(wav_path: str, lang_hint: str | None = None) -> dict:
         # not treat a missing score as 1.0 (see CONTRACT.md).
         if not text:
             conf = 0.0
-        elif text != primary_text:
+        elif recovered:
             conf = None
         return {
             "text": text,
             "lang": lang,
             "confidence": conf,
+            "recovered": recovered,
         }
     except Exception:
         return {
             "text": "",
             "lang": lang_hint or "en",
             "confidence": 0.0,
+            "recovered": False,
         }
 
 

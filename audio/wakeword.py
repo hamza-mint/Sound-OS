@@ -288,16 +288,26 @@ def get_wake_max_seconds() -> float:
 PENDING_TTL_SECONDS = 5.0
 _pending_command = None      # (command_str, timestamp) | None
 _pending_audio = None        # (audio_arr, timestamp) | None
+_pending_meta = None         # (dict, timestamp) | None
 _pending_lock = threading.Lock()
 
 
-def set_pending(command: Optional[str], audio=None) -> None:
-    """Store pre-captured command with timestamp."""
-    global _pending_command, _pending_audio
+def set_pending(
+    command: Optional[str],
+    audio=None,
+    lang: Optional[str] = None,
+    confidence: Optional[float] = None,
+) -> None:
+    """Store pre-captured command, audio, and STT metadata with timestamp."""
+    global _pending_command, _pending_audio, _pending_meta
     with _pending_lock:
         now = time.monotonic()
         _pending_command = (command, now) if command else None
         _pending_audio = (audio, now) if audio is not None else None
+        if command:
+            _pending_meta = ({"lang": lang, "confidence": confidence}, now)
+        else:
+            _pending_meta = None
 
 
 set_pending_command = set_pending
@@ -341,6 +351,23 @@ def get_pending_audio(ttl: float = PENDING_TTL_SECONDS):
         return audio
 
 
+def get_pending_meta(ttl: float = PENDING_TTL_SECONDS) -> Optional[dict]:
+    """Retrieve and clear STT metadata (lang, confidence) for the pending command, or None."""
+    global _pending_meta
+    with _pending_lock:
+        if _pending_meta is None:
+            return None
+        if isinstance(_pending_meta, tuple) and len(_pending_meta) == 2:
+            meta, ts = _pending_meta
+            _pending_meta = None
+            if time.monotonic() - ts > ttl:
+                return None
+            return dict(meta)
+        meta = _pending_meta
+        _pending_meta = None
+        return dict(meta) if isinstance(meta, dict) else None
+
+
 def _extract_stt_text(res) -> str:
     """Safely extract transcript text whether STT returns dict, tuple, or string."""
     if isinstance(res, dict):
@@ -366,7 +393,7 @@ def _strip_wake_word(text: str) -> str:
 
 # Commands that must NEVER start from ambient speech (TV, a conversation, a hallucination): the user has to
 # say "Hey Dave" first. Real log: 'Send the message.' was executed as a "direct command" with no wake word.
-DIRECT_BLOCKED = {"shutdown", "delete_file", "send_message", "close_app"}
+DIRECT_BLOCKED = {"shutdown", "delete_file", "restart", "logout", "empty_trash", "sleep", "lock_screen", "send_message", "close_app"}
 # close_app is only blocked when it would close "the current window" ("اقفل" alone is a very common Arabic word
 # in conversation). Closing a NAMED app ("اقفل المتصفح") works without the wake word.
 # SOUNDOS_DIRECT_ALLOW=close_app (comma list) lets you allow more yourself.
@@ -534,18 +561,41 @@ def _wait_phrase_or_enter() -> bool:
                             pass
                         if text:
                             global _last_wake_lang
-                            kind, payload = _classify(text, lambda: _extract_stt_text(transcribe(audio_arr)))
+                            meta = {
+                                "lang": res.get("lang") if isinstance(res, dict) else None,
+                                "confidence": res.get("confidence") if isinstance(res, dict) else None,
+                            }
+
+                            def _full_decode():
+                                full_res = transcribe(audio_arr)
+                                if isinstance(full_res, dict):
+                                    meta["lang"] = full_res.get("lang")
+                                    meta["confidence"] = full_res.get("confidence")
+                                return _extract_stt_text(full_res)
+
+                            kind, payload = _classify(text, _full_decode)
                             if kind == "wake":
-                                _last_wake_lang = "ar" if re.search(r"[\u0600-\u06FF]", text) else "en"
+                                _last_wake_lang = "ar" if re.search(r"[\u0600-\u06FF]", text) else (meta["lang"] or "en")
                                 if payload:
                                     _log(f"Wake word + Command captured: '{text}' -> '{payload}' \U0001F680")
-                                    set_pending(payload, audio_arr)
+                                    set_pending(
+                                        payload,
+                                        audio_arr,
+                                        lang=meta.get("lang") or _last_wake_lang,
+                                        confidence=meta.get("confidence"),
+                                    )
                                 else:
                                     _log(f"Wake word matched: '{text}' \u2705")
                                 return True
                             if kind == "direct":
                                 _log(f"Direct command captured: '{payload}' \U0001F680")
-                                set_pending(payload, audio_arr)
+                                detected_lang = meta.get("lang") or ("ar" if re.search(r"[\u0600-\u06FF]", str(payload)) else "en")
+                                set_pending(
+                                    payload,
+                                    audio_arr,
+                                    lang=detected_lang,
+                                    confidence=meta.get("confidence"),
+                                )
                                 return True
                             if kind == "needs_wake":
                                 _log(f"Heard '{payload[1]}' ({payload[0]}) - say 'Hey Dave' first for this one.")
