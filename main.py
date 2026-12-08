@@ -190,6 +190,9 @@ def _execute_single(text, ask_yes_no, lang_hint=None, confidence=None, parsed=No
         except Exception:
             confirm_timeout = 5.0
         speak(verdict["message"], tts_lang)        # e.g. "Delete file? Say yes or no."
+        wait_until_silent()                        # do not count Dave's own speech against the user's timeout
+        global _last_stt_seconds
+        _last_stt_seconds = 0.0
         t_confirm = time.monotonic()
         try:
             import inspect
@@ -200,7 +203,7 @@ def _execute_single(text, ask_yes_no, lang_hint=None, confidence=None, parsed=No
         except (TypeError, ValueError):
             accepts_timeout = False
         resp = ask_yes_no(timeout=confirm_timeout) if accepts_timeout else ask_yes_no()
-        elapsed_confirm = time.monotonic() - t_confirm
+        elapsed_confirm = max(0.0, (time.monotonic() - t_confirm) - _last_stt_seconds)
         if elapsed_confirm > confirm_timeout:
             to_msg = "Confirmation timed out. Cancelled." if lang == "en" else "انتهت مهلة التأكيد. تم الإلغاء."
             return {"success": False, "status": "cancelled", "message": to_msg, "lang": lang, "tts_lang": tts_lang}
@@ -418,6 +421,9 @@ def handle(text, ask_yes_no, lang_hint=None, confidence=None):
     return {"success": all_success, "status": overall_status, "message": combined_msg, "results": results, "exit": should_exit}
 
 
+_last_stt_seconds = 0.0
+
+
 def listen_utterance(resolve_open_close: bool = True, prompt_user: bool = False, max_seconds: float = None):
     """Real microphone path: record one utterance and return full STT metadata dict."""
     wait_until_silent()            # never record Dave's own "Yes?" / answer (the mic hears the speakers)
@@ -432,7 +438,10 @@ def listen_utterance(resolve_open_close: bool = True, prompt_user: bool = False,
     except Exception:
         pass
     try:
+        global _last_stt_seconds
+        t_stt = time.monotonic()
         res = transcribe(wav_path)
+        _last_stt_seconds = max(0.0, time.monotonic() - t_stt)
         if resolve_open_close and res.get("text"):
             res = dict(res, text=_resolve_open_close(
                 res["text"],

@@ -459,6 +459,25 @@ def test_audit_013_confirmation_matrix(dry_run_env, monkeypatch):
     assert main._cli_ask_yes_no(timeout=0.05) == ""
 
 
+def test_audit_013_stt_decode_time_does_not_cause_false_timeout(dry_run_env, monkeypatch):
+    import main
+    from safety import get_safety_layer
+
+    monkeypatch.setenv("SOUNDOS_TTS", "0")
+    monkeypatch.setattr(get_safety_layer(), "last_dangerous_time", {})
+
+    def _ask_with_stt_delay(timeout=None):
+        # User answered in 0.5s, but STT took 6.0s -> total 6.5s > 5.0s, effective user wait = 0.5s
+        main._last_stt_seconds = 6.0
+        clock[0] += 6.5
+        return "yes"
+
+    clock = [0.0]
+    monkeypatch.setattr(main.time, "monotonic", lambda: clock[0])
+    res = main.handle("shutdown computer", ask_yes_no=_ask_with_stt_delay)
+    assert res["success"] is True
+
+
 # ---- AUDIT-021: Executor Timeout, Cancellation, Duplicate & Cleanup ----
 def test_audit_021_worker_cancellation_duplicate_and_cleanup(monkeypatch):
     import threading
