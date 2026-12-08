@@ -793,34 +793,76 @@ def r_take_note(t):
     return ("take_note", {"text": txt}) if txt else None
 
 
+_UNIT_SECS = {
+    "ثانيه": 1, "ثواني": 1, "second": 1, "seconds": 1, "sec": 1, "secs": 1, "s": 1,
+    "دقيقه": 60, "دقايق": 60, "دقائق": 60, "minute": 60, "minutes": 60, "min": 60, "mins": 60, "m": 60,
+    "ساعه": 3600, "ساعات": 3600, "hour": 3600, "hours": 3600, "hr": 3600, "hrs": 3600, "h": 3600,
+}
+_FRACTIONS = {
+    "نص": 0.5, "نصف": 0.5, "half": 0.5,
+    "ربع": 0.25, "quarter": 0.25,
+    "تلت": 1.0 / 3.0, "ثلث": 1.0 / 3.0,
+}
+_DUAL_UNITS = {"ثانيتين": 2, "دقيقتين": 120, "ساعتين": 7200}
+_WHOLE_WORDS = {
+    "واحد": 1, "واحده": 1, "تلاته": 3, "ثلاثه": 3, "تلات": 3, "ثلاث": 3,
+    "اربعه": 4, "اربع": 4, "خمسه": 5, "خمس": 5, "سته": 6, "ست": 6,
+    "سبعه": 7, "سبع": 7, "تمانيه": 8, "ثمانيه": 8, "تسعه": 9, "تسع": 9, "عشره": 10, "عشر": 10,
+}
+
+
+def _parse_duration_seconds(s: str):
+    total = 0.0
+    matched = False
+
+    # 1. Explicit "<num> <unit>" pairs (e.g. "30 minutes", "5 دقايق", "10 seconds")
+    for m in re.finditer(r"\b(\d{1,4})\s*(ثانيه|ثواني|second|seconds|sec|secs|s|دقيقه|دقايق|دقائق|minute|minutes|min|mins|m|ساعه|ساعات|hour|hours|hr|hrs|h)\b", s):
+        total += int(m.group(1)) * _UNIT_SECS[m.group(2)]
+        matched = True
+
+    # 2. Compound "<unit> و <fraction>" (e.g. "ساعه ونص", "دقيقتين ونصف", "ساعه وربع")
+    for m in re.finditer(r"\b(ثانيه|ثانيتين|دقيقه|دقيقتين|ساعه|ساعتين)\s+و\s*(نص|نصف|ربع|تلت|ثلث)\b", s):
+        base = _DUAL_UNITS.get(m.group(1)) or _UNIT_SECS[m.group(1)]
+        unit_base = 3600 if "ساع" in m.group(1) else (60 if "دق" in m.group(1) else 1)
+        total += base + unit_base * _FRACTIONS[m.group(2)]
+        matched = True
+
+    if matched:
+        return int(round(total))
+
+    # 3. Fractional unit ("نص ساعه" -> 1800, "ربع ساعه" -> 900, "نص دقيقه" -> 30, "half an hour" -> 1800)
+    m_frac = re.search(r"\b(نص|نصف|ربع|تلت|ثلث|half|quarter)\s+(?:an?\s+)?(ثانيه|دقيقه|ساعه|second|minute|hour)\b", s)
+    if m_frac:
+        unit_sec = _UNIT_SECS[m_frac.group(2)]
+        return int(round(unit_sec * _FRACTIONS[m_frac.group(1)]))
+
+    # 4. Dual or bare unit ("دقيقتين" -> 120, "ساعه" -> 3600)
+    for dual_w, dual_s in _DUAL_UNITS.items():
+        if re.search(r"\b" + dual_w + r"\b", s):
+            return dual_s
+
+    # 5. Word number + unit ("خمس دقايق" -> 300)
+    for w, val in _WHOLE_WORDS.items():
+        m_wu = re.search(r"\b" + re.escape(w) + r"\s+(ثانيه|ثواني|دقيقه|دقايق|دقائق|ساعه|ساعات)\b", s)
+        if m_wu:
+            return val * _UNIT_SECS[m_wu.group(1)]
+
+    return None
+
+
 def r_set_timer(t):
     s = t.translate(_AR_DIGITS)
-    if not re.search(r"\b(?:فكرني|نبهني|مؤقت|تايمر|timer|remind me|alarm)\b", s):
+    has_cue = bool(re.search(r"\b(?:فكرني|نبهني|مؤقت|تايمر|timer|remind me|alarm)\b", s))
+    has_standalone_frac = bool(re.fullmatch(
+        r"(?:نص|نصف|ربع|تلت|ثلث)\s+(?:ساعه|دقيقه)|(?:ساعه|دقيقه)\s+و(?:نص|نصف|ربع|تلت|ثلث)",
+        s.strip(),
+    ))
+    if not (has_cue or has_standalone_frac):
         return None
-    m = re.search(r"\b(\d{1,4})\s*(?:ثانيه|ثواني|second|seconds|sec|secs|s|دقيقه|دقايق|دقائق|minute|minutes|min|mins|m|ساعه|ساعات|hour|hours|hr|hrs|h)\b", s)
-    secs = None
-    if m:
-        num = int(m.group(1))
-        unit = m.group(0).split()[-1]
-        if unit.startswith(("دق", "min", "m")):
-            secs = num * 60
-        elif unit.startswith(("سا", "h")):
-            secs = num * 3600
-        else:
-            secs = num
-    else:
-        for w, val in _AR_NUM_WORDS.items():
-            if re.search(r"\b" + re.escape(w) + r"\b", s):
-                if w in ("دقيقه", "دقيقتين") or re.search(r"\b(?:دقيقه|دقايق|دقائق|minute|minutes)\b", s):
-                    secs = val * 60
-                elif w in ("ساعه", "ساعتين") or re.search(r"\b(?:ساعه|ساعات|hour|hours)\b", s):
-                    secs = val * 3600
-                else:
-                    secs = val
-                break
+    secs = _parse_duration_seconds(s)
     if not secs or secs <= 0:
         return None
-    return ("set_timer", {"seconds": secs, "label": ""})
+    return ("set_timer", {"seconds": int(secs), "label": ""})
 
 
 def r_find_file(t):

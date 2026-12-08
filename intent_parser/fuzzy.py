@@ -122,12 +122,18 @@ def repair_token(tok, words=None):
         if mapped in words or _core(mapped) in words:
             return mapped
     core = _core(tok)
-    best, best_r = None, TOKEN_CUTOFF
+    best, best_r, second_r = None, TOKEN_CUTOFF, 0.0
     near = [w for w in words if abs(len(w) - len(core)) <= 2]
     for w in sorted(near):                       # sorted -> deterministic on ties
         r = _sim(core, w)
         if r > best_r:
+            second_r = best_r
             best, best_r = w, r
+        elif r > second_r:
+            second_r = r
+    # Reject weak, near-tied guesses between distinct words
+    if best and best_r < 0.88 and second_r > TOKEN_CUTOFF and (best_r - second_r) < 0.03:
+        return tok
     return best if best else tok
 
 

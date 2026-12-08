@@ -8,6 +8,7 @@ import logging
 import os
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import tempfile
@@ -90,12 +91,10 @@ def _run_subcommand(args: list[str], timeout_sec: float = 0.85) -> Tuple[bool, s
 
     proc = None
     try:
-        proc = subprocess.Popen(
-            args,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
+        popen_kwargs = dict(stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        if os.name == "posix":
+            popen_kwargs["start_new_session"] = True
+        proc = subprocess.Popen(args, **popen_kwargs)
         out, err = proc.communicate(timeout=timeout_sec)
         if proc.returncode == 0:
             return True, (out or "").strip()
@@ -104,10 +103,19 @@ def _run_subcommand(args: list[str], timeout_sec: float = 0.85) -> Tuple[bool, s
     except subprocess.TimeoutExpired:
         if proc is not None:
             try:
-                proc.terminate()
+                if os.name == "posix":
+                    os.killpg(proc.pid, signal.SIGTERM)
+                else:
+                    proc.terminate()
                 proc.wait(timeout=0.15)
-            except subprocess.TimeoutExpired:
-                proc.kill()
+            except (subprocess.TimeoutExpired, ProcessLookupError, OSError):
+                try:
+                    if os.name == "posix":
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    else:
+                        proc.kill()
+                except (ProcessLookupError, OSError):
+                    pass
             try:
                 proc.communicate(timeout=0.1)
             except Exception:
@@ -785,7 +793,14 @@ def delete_user_file(filename: str, dry_run: bool = False) -> Tuple[bool, str]:
     if not shutil.which("gio"):
         return False, "'gio' utility is missing. Cannot safely trash file."
 
-    ok, out = _run_subcommand(["gio", "trash", str(target_file)])
+    # Re-validate immediately before gio trash (F-07 TOCTOU guard)
+    if target_file.is_symlink() or not target_file.is_file():
+        return False, f"'{filename}' is not a regular file; refusing to delete it."
+    recheck_real = target_file.resolve()
+    if recheck_real != real:
+        return False, f"'{filename}' changed during validation; refusing to delete it."
+
+    ok, out = _run_subcommand(["gio", "trash", str(recheck_real)])
     if ok:
         _save_created(_load_created() - {str(real)})
         return True, f"File '{filename}' moved to trash."

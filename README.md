@@ -6,7 +6,7 @@
   <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python">
   <img src="https://img.shields.io/badge/Linux-X11%20%7C%20Wayland-FCC624?style=for-the-badge&logo=linux&logoColor=black" alt="Linux">
   <img src="https://img.shields.io/badge/Languages-Arabic%20%26%20English-0ea5e9?style=for-the-badge" alt="Languages">
-  <img src="https://img.shields.io/badge/Tests-1002%20Passed-10b981?style=for-the-badge" alt="Tests">
+  <img src="https://img.shields.io/badge/Tests-1019%20Passed-10b981?style=for-the-badge" alt="Tests">
 </p>
 
 <p align="center">

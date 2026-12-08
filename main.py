@@ -178,14 +178,28 @@ def _execute_single(text, ask_yes_no, lang_hint=None, confidence=None, parsed=No
     verdict = check(parsed)                       # {"decision": allow|confirm|block, "message": str}
     lang = parsed.get("lang", "en")
     if verdict["decision"] == "block":
-        return {"success": False, "message": verdict["message"], "lang": lang, "tts_lang": tts_lang}
+        status = "unknown" if parsed.get("intent") == "unknown" else "failed"
+        return {"success": False, "status": status, "message": verdict["message"], "lang": lang, "tts_lang": tts_lang}
     if verdict["decision"] == "confirm":
+        if ask_yes_no is None:
+            cancel_msg = "Cancelled (no confirmation handler)." if lang == "en" else "تم الإلغاء (لا يوجد معالج تأكيد)."
+            return {"success": False, "status": "cancelled", "message": cancel_msg, "lang": lang, "tts_lang": tts_lang}
+        try:
+            from safety import get_safety_layer
+            confirm_timeout = float(get_safety_layer().confirmation_timeout)
+        except Exception:
+            confirm_timeout = 5.0
         speak(verdict["message"], tts_lang)        # e.g. "Delete file? Say yes or no."
+        t_confirm = time.monotonic()
         resp = ask_yes_no()
-        resp_text = resp if isinstance(resp, str) else resp.get("text", "")
+        elapsed_confirm = time.monotonic() - t_confirm
+        if elapsed_confirm > confirm_timeout:
+            to_msg = "Confirmation timed out. Cancelled." if lang == "en" else "انتهت مهلة التأكيد. تم الإلغاء."
+            return {"success": False, "status": "cancelled", "message": to_msg, "lang": lang, "tts_lang": tts_lang}
+        resp_text = resp if isinstance(resp, str) else (resp or {}).get("text", "")
         if parse_yes_no(resp_text) is not True:
             cancel_msg = "Cancelled." if lang == "en" else "تم الإلغاء."
-            return {"success": False, "message": cancel_msg, "lang": lang, "tts_lang": tts_lang}
+            return {"success": False, "status": "cancelled", "message": cancel_msg, "lang": lang, "tts_lang": tts_lang}
 
         # Confirmation granted: issue single-use bound approval token and activate cooldown
         parsed["approved"] = True
@@ -193,6 +207,14 @@ def _execute_single(text, ask_yes_no, lang_hint=None, confidence=None, parsed=No
         notify_confirmed(parsed.get("intent", ""))
 
     result = execute(parsed)                      # {"success": bool, "message": str}
+    try:
+        from executor import get_last_result_meta
+        meta = get_last_result_meta()
+        result.setdefault("status", meta.get("status") or ("success" if result.get("success") else "failed"))
+        if meta.get("operation_id"):
+            result["operation_id"] = meta["operation_id"]
+    except Exception:
+        result.setdefault("status", "success" if result.get("success") else "failed")
     result["lang"] = lang
     result["tts_lang"] = tts_lang
     return result
@@ -325,7 +347,11 @@ def handle(text, ask_yes_no, lang_hint=None, confidence=None):
 
         parsed, skip = _check_repeat_open(parsed, ask_yes_no)
         if skip:
-            results.append({"success": True, "message": "", "lang": parsed.get("lang", "en")})
+            skip_lang = parsed.get("lang", lang)
+            skip_msg = "Skipped (unclear response)." if skip_lang == "en" else "تم التخطي (الرد غير واضح)."
+            all_success = False
+            results.append({"success": False, "status": "skipped", "message": skip_msg, "lang": skip_lang})
+            print(f"   • Result:   ⏭ {skip_msg}")
             continue
         if parsed.get("intent") == "close_app":
             intent, params = "close_app", parsed.get("params", params)
@@ -376,7 +402,11 @@ def handle(text, ask_yes_no, lang_hint=None, confidence=None):
     total_elapsed = time.perf_counter() - t_start
     print(f"[Sound OS] ⏱ Total Duration: {total_elapsed:.2f}s")
     print(f"[Sound OS] ──────────────────────────────────────────────\n")
-    return {"success": all_success, "message": combined_msg, "results": results, "exit": should_exit}
+    overall_status = (
+        "success" if all_success
+        else (results[0].get("status", "failed") if len(results) == 1 else "failed")
+    )
+    return {"success": all_success, "status": overall_status, "message": combined_msg, "results": results, "exit": should_exit}
 
 
 def listen_utterance(resolve_open_close: bool = True, prompt_user: bool = False):
@@ -470,6 +500,12 @@ if __name__ == "__main__":
             pending_cmd = get_pending_command()
             pending_audio = get_pending_audio()
             if pending_cmd:
+                cleaned_pending = strip_own_speech(pending_cmd)
+                if cleaned_pending != pending_cmd:
+                    print(f"[Sound OS] 🔇 Ignored Dave's own voice: {pending_cmd!r} -> {cleaned_pending!r}")
+                    pending_cmd = cleaned_pending
+                if not pending_cmd:
+                    continue
                 pending_lang = pending_meta.get("lang")
                 pending_conf = pending_meta.get("confidence")
                 pending_cmd = _resolve_open_close(
