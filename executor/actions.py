@@ -1309,7 +1309,18 @@ def save_note(text: str, lang: str = "en", dry_run: bool = False) -> Tuple[bool,
         return False, (f"Failed to save note: {exc}" if lang == "en" else f"فشل حفظ الملاحظة: {exc}")
 
 
+_TIMERS_LOCK = threading.Lock()
 _ACTIVE_TIMERS: list[threading.Timer] = []
+
+
+def cancel_active_timers() -> int:
+    """Cancel and clear all currently active timers. Returns count cancelled."""
+    with _TIMERS_LOCK:
+        timers = list(_ACTIVE_TIMERS)
+        _ACTIVE_TIMERS.clear()
+    for t in timers:
+        t.cancel()
+    return len(timers)
 
 
 def start_timer(seconds: int, label: str = "", lang: str = "en", dry_run: bool = False) -> Tuple[bool, str]:
@@ -1321,6 +1332,8 @@ def start_timer(seconds: int, label: str = "", lang: str = "en", dry_run: bool =
     if dry_run:
         return True, (f"[DRY-RUN] Timer set for {secs}s." if lang == "en" else f"[تجربة] تم ضبط مؤقت لمدة {secs} ثانية.")
 
+    timer_ref: list[threading.Timer] = []
+
     def _ring():
         try:
             import ui_tts
@@ -1330,11 +1343,20 @@ def start_timer(seconds: int, label: str = "", lang: str = "en", dry_run: bool =
             ui_tts.speak(msg, lang)
         except Exception:
             pass
+        finally:
+            if timer_ref:
+                with _TIMERS_LOCK:
+                    try:
+                        _ACTIVE_TIMERS.remove(timer_ref[0])
+                    except ValueError:
+                        pass
 
     t = threading.Timer(float(secs), _ring)
+    timer_ref.append(t)
     t.daemon = True
+    with _TIMERS_LOCK:
+        _ACTIVE_TIMERS.append(t)
     t.start()
-    _ACTIVE_TIMERS.append(t)
     if lang == "ar":
         return True, f"تم ضبط مؤقت لمدة {secs} ثانية{(' لـ ' + desc) if desc else ''}."
     return True, f"Timer set for {secs} seconds{(' (' + desc + ')') if desc else ''}."
