@@ -1374,7 +1374,13 @@ def empty_trash_bin(dry_run: bool = False, lang: str = "en") -> Tuple[bool, str]
     return False, (f"Failed to empty trash: {out}" if lang == "en" else f"فشل تفريغ السلة: {out}")
 
 
-def find_user_files(query: str, lang: str = "en") -> Tuple[bool, str]:
+def find_user_files(
+    query: str,
+    lang: str = "en",
+    max_depth: int = 4,
+    max_entries: int = 5000,
+    budget_sec: float = 0.6,
+) -> Tuple[bool, str]:
     """Safely search for files by name inside ~/SoundOS_Files, Documents, Downloads, Desktop."""
     q = (query or "").strip().lower()
     if not q or "/" in q or "\\" in q or ".." in q:
@@ -1387,13 +1393,23 @@ def find_user_files(query: str, lang: str = "en") -> Tuple[bool, str]:
     ]
     matches = []
     seen = set()
+    visited = 0
+    deadline = time.monotonic() + max(0.05, float(budget_sec))
     for root in roots:
-        if not root.is_dir():
+        if not root.is_dir() or visited >= max_entries or time.monotonic() >= deadline:
             continue
         root_real = root.resolve()
+        base_depth = len(root_real.parts)
         for dirpath, dirnames, filenames in os.walk(root_real, followlinks=False):
-            dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+            if visited >= max_entries or time.monotonic() >= deadline:
+                break
+            depth = len(Path(dirpath).parts) - base_depth
+            if depth >= max_depth:
+                dirnames[:] = []
+            else:
+                dirnames[:] = [d for d in dirnames if not d.startswith(".")]
             for fn in filenames:
+                visited += 1
                 if q in fn.lower():
                     p = str(Path(dirpath) / fn)
                     if p not in seen:
@@ -1401,6 +1417,8 @@ def find_user_files(query: str, lang: str = "en") -> Tuple[bool, str]:
                         matches.append(p)
                         if len(matches) >= 5:
                             break
+                if visited >= max_entries or time.monotonic() >= deadline:
+                    break
             if len(matches) >= 5:
                 break
         if len(matches) >= 5:
