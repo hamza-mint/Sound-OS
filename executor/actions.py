@@ -156,34 +156,52 @@ def adjust_volume(direction: str) -> Tuple[bool, str]:
     """
     delta = "+5%" if direction == "up" else "-5%"
 
+    last_err = ""
+
     # 1. PipeWire / WirePlumber
     if shutil.which("wpctl"):
+        unmute_ok = True
         if direction == "up":
-            _run_subcommand(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0"])
-        cmd = ["wpctl", "set-volume", "-l", "1.5", "@DEFAULT_AUDIO_SINK@", delta]
-        ok, out = _run_subcommand(cmd)
-        if ok:
-            return True, "Volume adjusted."
+            unmute_ok, unmute_out = _run_subcommand(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0"])
+            if not unmute_ok:
+                last_err = unmute_out
+        if unmute_ok:
+            cmd = ["wpctl", "set-volume", "-l", "1.5", "@DEFAULT_AUDIO_SINK@", delta]
+            ok, out = _run_subcommand(cmd)
+            if ok:
+                return True, "Volume adjusted."
+            last_err = out
 
     # 2. PulseAudio fallback
     if shutil.which("pactl"):
+        unmute_ok = True
         if direction == "up":
-            _run_subcommand(["pactl", "set-sink-mute", "@DEFAULT_SINK@", "0"])
-        cmd = ["pactl", "set-sink-volume", "@DEFAULT_SINK@", delta]
-        ok, out = _run_subcommand(cmd)
-        if ok:
-            return True, "Volume adjusted."
+            unmute_ok, unmute_out = _run_subcommand(["pactl", "set-sink-mute", "@DEFAULT_SINK@", "0"])
+            if not unmute_ok:
+                last_err = unmute_out
+        if unmute_ok:
+            cmd = ["pactl", "set-sink-volume", "@DEFAULT_SINK@", delta]
+            ok, out = _run_subcommand(cmd)
+            if ok:
+                return True, "Volume adjusted."
+            last_err = out
 
     # 3. ALSA amixer fallback
     if shutil.which("amixer"):
+        unmute_ok = True
         if direction == "up":
-            _run_subcommand(["amixer", "sset", "Master", "unmute"])
-        cmd = ["amixer", "sset", "Master", "5%+" if direction == "up" else "5%-"]
-        ok, out = _run_subcommand(cmd)
-        if ok:
-            return True, "Volume adjusted."
-        return False, out
+            unmute_ok, unmute_out = _run_subcommand(["amixer", "sset", "Master", "unmute"])
+            if not unmute_ok:
+                last_err = unmute_out
+        if unmute_ok:
+            cmd = ["amixer", "sset", "Master", "5%+" if direction == "up" else "5%-"]
+            ok, out = _run_subcommand(cmd)
+            if ok:
+                return True, "Volume adjusted."
+            last_err = out
 
+    if last_err:
+        return False, last_err
     return False, "Neither 'wpctl', 'pactl', nor 'amixer' is installed or responding on this system."
 
 
@@ -1192,20 +1210,32 @@ def set_volume_level(level: int, lang: str = "en", dry_run: bool = False) -> Tup
     pct = max(0, min(100, int(level)))
     if dry_run:
         return True, (f"[DRY-RUN] Volume set to {pct}%." if lang == "en" else f"[تجربة] تم ضبط الصوت على {pct}%.")
+    last_err = ""
     if shutil.which("wpctl"):
-        _run_subcommand(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0"])
-        ok, out = _run_subcommand(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{pct}%"])
-        if ok:
-            return True, (f"Volume set to {pct}%." if lang == "en" else f"تم ضبط الصوت على {pct}%.")
+        unmute_ok, unmute_out = _run_subcommand(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0"])
+        if unmute_ok:
+            ok, out = _run_subcommand(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{pct}%"])
+            if ok:
+                return True, (f"Volume set to {pct}%." if lang == "en" else f"تم ضبط الصوت على {pct}%.")
+            last_err = out
+        else:
+            last_err = unmute_out
     if shutil.which("pactl"):
-        _run_subcommand(["pactl", "set-sink-mute", "@DEFAULT_SINK@", "0"])
-        ok, out = _run_subcommand(["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{pct}%"])
-        if ok:
-            return True, (f"Volume set to {pct}%." if lang == "en" else f"تم ضبط الصوت على {pct}%.")
+        unmute_ok, unmute_out = _run_subcommand(["pactl", "set-sink-mute", "@DEFAULT_SINK@", "0"])
+        if unmute_ok:
+            ok, out = _run_subcommand(["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{pct}%"])
+            if ok:
+                return True, (f"Volume set to {pct}%." if lang == "en" else f"تم ضبط الصوت على {pct}%.")
+            last_err = out
+        else:
+            last_err = unmute_out
     if shutil.which("amixer"):
         ok, out = _run_subcommand(["amixer", "sset", "Master", f"{pct}%", "unmute"])
         if ok:
             return True, (f"Volume set to {pct}%." if lang == "en" else f"تم ضبط الصوت على {pct}%.")
+        last_err = out
+    if last_err:
+        return False, last_err
     return False, ("No audio mixer utility found." if lang == "en" else "لم يتم العثور على أداة التحكم بالصوت.")
 
 
