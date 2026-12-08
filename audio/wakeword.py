@@ -684,12 +684,24 @@ def _wait_energy_or_enter() -> bool:
         noise_frames = []  # For spectral threshold
         loud_run = 0
         calibrated = False
+        try:
+            echo_tail = max(0.0, float(os.environ.get("SOUNDOS_ECHO_TAIL", "0.35")))
+        except ValueError:
+            echo_tail = 0.35
+        echo_block_until = 0.0
         while True:
             block = mic.read()
             if block is None:
                 return False
             if _enter_pressed():
                 return True
+            if _tts_is_speaking():
+                echo_block_until = time.monotonic() + echo_tail
+                loud_run = 0
+                continue
+            if time.monotonic() < echo_block_until:
+                loud_run = 0
+                continue
             level = rms(block)
             block_np = np.frombuffer(block[: len(block) - (len(block) % 2)], dtype=np.int16).astype(np.float64)
 
