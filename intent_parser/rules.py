@@ -641,7 +641,16 @@ def r_logout(t):
     return None
 
 
+_INFO_QUESTION = re.compile(
+    r"^\s*(?:what|how|why|when|where|which|who|explain|tell me about)\b|"
+    r"^\s*(?:ايه|ما\s+هو|ما\s+هي|ليه|ازاي|كيف|يعني\s+ايه)\b|"
+    r"\b(?:what\s+is|how\s+to|how\s+do|why\s+does|ايه\s+هو|ما\s+هو|يعني\s+ايه)\b"
+)
+
+
 def r_sleep(t):
+    if _INFO_QUESTION.search(t):
+        return None
     if has(_SLEEP_EXACT, t):
         return ("sleep", {})
     return None
