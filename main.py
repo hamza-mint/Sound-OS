@@ -476,8 +476,11 @@ def _cli_ask_yes_no(timeout: float = None) -> str:
             print("", flush=True)
             return ""
         return sys.stdin.readline().rstrip("\r\n")
-    except (OSError, ValueError, io.UnsupportedOperation if hasattr(__import__("io"), "UnsupportedOperation") else Exception):
-        return input("yes/no> ")
+    except Exception:
+        try:
+            return sys.stdin.readline().rstrip("\r\n") if sys.stdin else ""
+        except Exception:
+            return ""
 
 
 if __name__ == "__main__":
