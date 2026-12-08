@@ -204,7 +204,9 @@ def test_audit_012_sensitive_user_text_and_params_redacted_in_logs(caplog):
 # ---- AUDIT-013: Confirmation Timeout Passed to Input ----
 def test_audit_013_confirmation_timeout_passed_to_ask_yes_no(dry_run_env, monkeypatch):
     import main
+    from safety import get_safety_layer
     monkeypatch.setenv("SOUNDOS_TTS", "0")
+    monkeypatch.setattr(get_safety_layer(), "last_dangerous_time", {})
     seen = {}
 
     def _ask_with_timeout(timeout=None):
