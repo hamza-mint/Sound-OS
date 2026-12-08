@@ -694,8 +694,11 @@ def _load_created() -> set:
     with _CREATED_LOCK:
         try:
             with open(_created_registry_path(), "r", encoding="utf-8") as f:
-                return {str(p) for p in json.load(f)}
-        except (OSError, json.JSONDecodeError):
+                data = json.load(f)
+            if not isinstance(data, list):
+                return set()
+            return {p for p in data if isinstance(p, str) and p}
+        except (OSError, json.JSONDecodeError, TypeError, ValueError):
             return set()
 
 

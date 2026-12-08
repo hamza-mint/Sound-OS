@@ -153,9 +153,12 @@ class SafetyLayer:
         reg_path = os.path.join(base, "soundos", "created_files.json")
         try:
             with open(reg_path, "r", encoding="utf-8") as f:
-                created = {os.path.realpath(str(p)) for p in json.load(f)}
+                data = json.load(f)
+            if not isinstance(data, list):
+                return False
+            created = {os.path.realpath(p) for p in data if isinstance(p, str) and p}
             return real_target in created
-        except (OSError, json.JSONDecodeError):
+        except (OSError, json.JSONDecodeError, TypeError, ValueError):
             return False
 
     def _is_safe_path(self, target_path: str, intent: Optional[str] = None) -> bool:
