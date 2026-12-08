@@ -1142,7 +1142,13 @@ def discover_desktop_apps() -> Dict[str, Dict[str, Any]]:
                             exec_line = line.split("=", 1)[1].strip()
                     if no_display or (app_type and app_type != "application") or not exec_line:
                         continue
-                    tokens = exec_line.split()
+                    import shlex
+                    try:
+                        tokens = shlex.split(exec_line)
+                    except ValueError:
+                        tokens = exec_line.split()
+                    if tokens and os.path.basename(tokens[0]) == "env":
+                        tokens.pop(0)
                     while tokens and "=" in tokens[0]:
                         tokens.pop(0)
                     if not tokens:
@@ -1150,8 +1156,17 @@ def discover_desktop_apps() -> Dict[str, Dict[str, Any]]:
                     bin_name = os.path.basename(tokens[0].strip('"').strip("'"))
                     if not _SAFE_EXEC_BIN.fullmatch(bin_name) or bin_name.lower() in _NEVER_LAUNCH_BINS:
                         continue
+                    _field_codes = {"%f", "%F", "%u", "%U", "%d", "%D", "%n", "%N", "%i", "%c", "%k", "%v", "%m"}
+                    args = []
+                    for tok in tokens[1:]:
+                        if tok in _field_codes:
+                            continue
+                        cleaned_tok = tok.replace("%%", "%")
+                        if any(fc in cleaned_tok for fc in _field_codes):
+                            continue
+                        args.append(cleaned_tok)
                     stem = entry.stem.lower()
-                    cfg = {"cmd": [bin_name], "process": bin_name, "aliases": [stem, name] if name else [stem]}
+                    cfg = {"cmd": [bin_name] + args, "process": bin_name, "aliases": [stem, name] if name else [stem]}
                     for key in {stem, name, bin_name.lower()}:
                         if key and key not in found:
                             found[key] = cfg
