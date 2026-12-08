@@ -26,12 +26,20 @@ _SUB_COMMAND_TIMEOUT = 0.85  # sub-commands must complete within this
 CONFIG_PATH = Path(__file__).parent / "apps.json"
 _SAFE_BINARY = re.compile(r"[a-z0-9][a-z0-9._+-]{0,40}")
 
-# Load application and folder configurations
-try:
-    with open(CONFIG_PATH, "r", encoding="utf-8") as f:
-        APP_CONFIG = json.load(f)
-except Exception:
-    APP_CONFIG = {"apps": {}, "folders": {}}
+def _load_app_config(path: Path) -> Dict[str, Any]:
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict) and isinstance(data.get("apps"), dict):
+            if not isinstance(data.get("folders"), dict):
+                data["folders"] = {}
+            return data
+    except Exception:
+        pass
+    return {"apps": {}, "folders": {}}
+
+
+APP_CONFIG = _load_app_config(CONFIG_PATH)
 
 
 _POLICY_CACHE = None
