@@ -1,73 +1,479 @@
 {
   "apps": {
     "firefox": {
-      "cmd": ["firefox"],
-      "fallback_cmds": [["firefox"]],
-      "fallbacks": [["firefox-esr"]],
+      "cmd": [
+        "firefox"
+      ],
+      "fallback_cmds": [
+        [
+          "firefox"
+        ]
+      ],
+      "fallbacks": [
+        [
+          "firefox-esr"
+        ]
+      ],
       "process": "firefox",
-      "process_fallbacks": ["firefox-esr"],
-      "aliases": ["firefox", "browser", "web browser", "المتصفح", "فايرفوكس", "متصفح", "فيرفوكس", "فاير فوكس", "mozilla"]
+      "process_fallbacks": [
+        "firefox-esr"
+      ],
+      "aliases": [
+        "firefox",
+        "browser",
+        "web browser",
+        "المتصفح",
+        "فايرفوكس",
+        "متصفح",
+        "فيرفوكس",
+        "فاير فوكس",
+        "mozilla"
+      ]
     },
     "chrome": {
-      "cmd": ["google-chrome"],
-      "fallback_cmds": [["google-chrome"], ["google-chrome-stable"]],
-      "fallbacks": [["google-chrome-stable"]],
+      "cmd": [
+        "google-chrome"
+      ],
+      "fallback_cmds": [
+        [
+          "google-chrome"
+        ],
+        [
+          "google-chrome-stable"
+        ]
+      ],
+      "fallbacks": [
+        [
+          "google-chrome-stable"
+        ]
+      ],
       "process": "chrome",
-      "process_fallbacks": ["google-chrome", "chrome"],
-      "aliases": ["chrome", "google chrome", "chromium", "كروم", "جوجل كروم"]
+      "process_fallbacks": [
+        "google-chrome",
+        "chrome"
+      ],
+      "aliases": [
+        "chrome",
+        "google chrome",
+        "chromium",
+        "كروم",
+        "جوجل كروم"
+      ]
     },
     "terminal": {
-      "cmd": ["x-terminal-emulator"],
-      "fallback_cmds": [["x-terminal-emulator"], ["xfce4-terminal"], ["gnome-terminal"], ["konsole"], ["ptyxis"], ["xterm"]],
-      "fallbacks": [["xfce4-terminal"], ["gnome-terminal"], ["konsole"], ["ptyxis"], ["xterm"], ["alacritty"], ["kitty"]],
+      "cmd": [
+        "x-terminal-emulator"
+      ],
+      "fallback_cmds": [
+        [
+          "x-terminal-emulator"
+        ],
+        [
+          "xfce4-terminal"
+        ],
+        [
+          "gnome-terminal"
+        ],
+        [
+          "konsole"
+        ],
+        [
+          "ptyxis"
+        ],
+        [
+          "xterm"
+        ]
+      ],
+      "fallbacks": [
+        [
+          "xfce4-terminal"
+        ],
+        [
+          "gnome-terminal"
+        ],
+        [
+          "konsole"
+        ],
+        [
+          "ptyxis"
+        ],
+        [
+          "xterm"
+        ],
+        [
+          "alacritty"
+        ],
+        [
+          "kitty"
+        ]
+      ],
       "process": "x-terminal-emulator",
-      "process_fallbacks": ["xfce4-terminal", "gnome-terminal", "konsole", "ptyxis", "xterm", "alacritty", "kitty"],
-      "aliases": ["terminal", "bash", "console", "command line", "الطرفية", "شاشة الأوامر", "الترمينال", "تيرمينال", "ترمينال", "تيرمنال", "طرفيه"]
+      "process_fallbacks": [
+        "xfce4-terminal",
+        "gnome-terminal",
+        "konsole",
+        "ptyxis",
+        "xterm",
+        "alacritty",
+        "kitty"
+      ],
+      "aliases": [
+        "terminal",
+        "bash",
+        "console",
+        "command line",
+        "الطرفية",
+        "شاشة الأوامر",
+        "الترمينال",
+        "تيرمينال",
+        "ترمينال",
+        "تيرمنال",
+        "طرفيه"
+      ]
     },
     "files": {
-      "cmd": ["xdg-open", "."],
-      "fallback_cmds": [["thunar"], ["nautilus"], ["dolphin"], ["pcmanfm"], ["xdg-open", "."]],
-      "fallbacks": [["thunar"], ["nautilus"], ["dolphin"], ["pcmanfm"], ["nemo"]],
+      "cmd": [
+        "xdg-open",
+        "."
+      ],
+      "fallback_cmds": [
+        [
+          "thunar"
+        ],
+        [
+          "nautilus"
+        ],
+        [
+          "dolphin"
+        ],
+        [
+          "pcmanfm"
+        ],
+        [
+          "xdg-open",
+          "."
+        ]
+      ],
+      "fallbacks": [
+        [
+          "thunar"
+        ],
+        [
+          "nautilus"
+        ],
+        [
+          "dolphin"
+        ],
+        [
+          "pcmanfm"
+        ],
+        [
+          "nemo"
+        ]
+      ],
       "process": "thunar",
-      "process_fallbacks": ["thunar", "nautilus", "dolphin", "pcmanfm", "nemo"],
-      "aliases": ["files", "file manager", "thunar", "الملفات", "مدير الملفات", "ملفات"]
+      "process_fallbacks": [
+        "thunar",
+        "nautilus",
+        "dolphin",
+        "pcmanfm",
+        "nemo"
+      ],
+      "aliases": [
+        "files",
+        "file manager",
+        "thunar",
+        "الملفات",
+        "مدير الملفات",
+        "ملفات"
+      ]
     },
     "calculator": {
-      "cmd": ["gnome-calculator"],
-      "fallback_cmds": [["gnome-calculator"], ["galculator"], ["kcalc"], ["xcalc"], ["speedcrunch"]],
-      "fallbacks": [["kcalc"], ["galculator"], ["xcalc"], ["speedcrunch"]],
+      "cmd": [
+        "gnome-calculator"
+      ],
+      "fallback_cmds": [
+        [
+          "gnome-calculator"
+        ],
+        [
+          "galculator"
+        ],
+        [
+          "kcalc"
+        ],
+        [
+          "xcalc"
+        ],
+        [
+          "speedcrunch"
+        ]
+      ],
+      "fallbacks": [
+        [
+          "kcalc"
+        ],
+        [
+          "galculator"
+        ],
+        [
+          "xcalc"
+        ],
+        [
+          "speedcrunch"
+        ]
+      ],
       "process": "gnome-calculator",
-      "process_fallbacks": ["gnome-calculator", "kcalc", "galculator", "xcalc"],
-      "aliases": ["calculator", "calc", "الحاسبة", "الآلة الحاسبة", "حاسبه", "الاله الحاسبه", "كالكيوليتر", "كالكولاتور"]
+      "process_fallbacks": [
+        "gnome-calculator",
+        "kcalc",
+        "galculator",
+        "xcalc"
+      ],
+      "aliases": [
+        "calculator",
+        "calc",
+        "الحاسبة",
+        "الآلة الحاسبة",
+        "حاسبه",
+        "الاله الحاسبه",
+        "كالكيوليتر",
+        "كالكولاتور"
+      ]
     },
     "editor": {
-      "cmd": ["mousepad"],
-      "fallback_cmds": [["mousepad"], ["gedit"], ["gnome-text-editor"], ["kate"], ["kwrite"], ["xed"], ["nano"]],
-      "fallbacks": [["gedit"], ["kate"], ["kwrite"], ["xed"], ["pluma"], ["leafpad"], ["featherpad"]],
+      "cmd": [
+        "mousepad"
+      ],
+      "fallback_cmds": [
+        [
+          "mousepad"
+        ],
+        [
+          "gedit"
+        ],
+        [
+          "gnome-text-editor"
+        ],
+        [
+          "kate"
+        ],
+        [
+          "kwrite"
+        ],
+        [
+          "xed"
+        ],
+        [
+          "nano"
+        ]
+      ],
+      "fallbacks": [
+        [
+          "gedit"
+        ],
+        [
+          "kate"
+        ],
+        [
+          "kwrite"
+        ],
+        [
+          "xed"
+        ],
+        [
+          "pluma"
+        ],
+        [
+          "leafpad"
+        ],
+        [
+          "featherpad"
+        ]
+      ],
       "process": "mousepad",
-      "process_fallbacks": ["mousepad", "gedit", "kate", "kwrite", "xed", "pluma", "leafpad", "featherpad"],
-      "aliases": ["editor", "text editor", "notepad", "gedit", "mousepad", "المحرر", "محرر النصوص", "المفكرة", "محرر", "نوت باد", "نوتباد"]
+      "process_fallbacks": [
+        "mousepad",
+        "gedit",
+        "kate",
+        "kwrite",
+        "xed",
+        "pluma",
+        "leafpad",
+        "featherpad"
+      ],
+      "aliases": [
+        "editor",
+        "text editor",
+        "notepad",
+        "gedit",
+        "mousepad",
+        "المحرر",
+        "محرر النصوص",
+        "المفكرة",
+        "محرر",
+        "نوت باد",
+        "نوتباد"
+      ]
     },
     "vlc": {
-      "cmd": ["vlc"],
-      "fallback_cmds": [["vlc"], ["mpv"], ["totem"], ["celluloid"], ["parole"], ["dragon"], ["elisa"]],
-      "fallbacks": [["mpv"], ["totem"], ["celluloid"], ["parole"], ["dragon"], ["elisa"]],
+      "cmd": [
+        "vlc"
+      ],
+      "fallback_cmds": [
+        [
+          "vlc"
+        ],
+        [
+          "mpv"
+        ],
+        [
+          "totem"
+        ],
+        [
+          "celluloid"
+        ],
+        [
+          "parole"
+        ],
+        [
+          "dragon"
+        ],
+        [
+          "elisa"
+        ]
+      ],
+      "fallbacks": [
+        [
+          "mpv"
+        ],
+        [
+          "totem"
+        ],
+        [
+          "celluloid"
+        ],
+        [
+          "parole"
+        ],
+        [
+          "dragon"
+        ],
+        [
+          "elisa"
+        ]
+      ],
       "process": "vlc",
-      "process_fallbacks": ["vlc", "mpv", "totem", "celluloid", "parole", "dragon", "elisa"],
-      "aliases": ["vlc", "media player", "مشغل الوسائط", "مشغل الميديا", "في ال سي", "فلك", "مشغل الفيديو"]
+      "process_fallbacks": [
+        "vlc",
+        "mpv",
+        "totem",
+        "celluloid",
+        "parole",
+        "dragon",
+        "elisa"
+      ],
+      "aliases": [
+        "vlc",
+        "media player",
+        "مشغل الوسائط",
+        "مشغل الميديا",
+        "في ال سي",
+        "فلك",
+        "مشغل الفيديو"
+      ]
     },
     "settings": {
-      "cmd": ["xfce4-settings-manager"],
-      "fallback_cmds": [["xfce4-settings-manager"], ["gnome-control-center"], ["systemsettings"], ["kcmshell5"]],
-      "fallbacks": [["gnome-control-center"], ["systemsettings"], ["kcmshell5"]],
+      "cmd": [
+        "xfce4-settings-manager"
+      ],
+      "fallback_cmds": [
+        [
+          "xfce4-settings-manager"
+        ],
+        [
+          "gnome-control-center"
+        ],
+        [
+          "systemsettings"
+        ],
+        [
+          "kcmshell5"
+        ]
+      ],
+      "fallbacks": [
+        [
+          "gnome-control-center"
+        ],
+        [
+          "systemsettings"
+        ],
+        [
+          "kcmshell5"
+        ]
+      ],
       "process": "xfce4-settings-manager",
-      "process_fallbacks": ["xfce4-settings-manager", "gnome-control-center", "systemsettings"],
-      "aliases": ["settings", "preferences", "control panel", "الإعدادات", "الضبط", "اعدادات", "سيتنجز"]
+      "process_fallbacks": [
+        "xfce4-settings-manager",
+        "gnome-control-center",
+        "systemsettings"
+      ],
+      "aliases": [
+        "settings",
+        "preferences",
+        "control panel",
+        "الإعدادات",
+        "الضبط",
+        "اعدادات",
+        "سيتنجز"
+      ]
     },
     "current": {
       "cmd": [],
       "process": "current",
-      "aliases": ["current", "active", "تطبيق", "التطبيق", "البرنامج", "النافذة", "نافذة", "الشاشة", "الصفحة"]
+      "aliases": [
+        "current",
+        "active",
+        "تطبيق",
+        "التطبيق",
+        "البرنامج",
+        "النافذة",
+        "نافذة",
+        "الشاشة",
+        "الصفحة"
+      ]
+    },
+    "code": {
+      "cmd": [
+        "code"
+      ],
+      "fallback_cmds": [
+        [
+          "code"
+        ],
+        [
+          "codium"
+        ]
+      ],
+      "fallbacks": [
+        [
+          "codium"
+        ]
+      ],
+      "process": "code",
+      "process_fallbacks": [
+        "code",
+        "codium"
+      ],
+      "aliases": [
+        "code",
+        "vs code",
+        "vscode",
+        "visual studio code",
+        "في اس كود",
+        "فجوال ستوديو كود",
+        "فيجوال ستوديو كود"
+      ]
     }
   },
   "folders": {

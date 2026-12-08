@@ -1,0 +1,11 @@
+{
+  "name": "sound-os-dev",
+  "displayName": "Sound-OS Dev Kit",
+  "description": "Specialized subagents for Sound-OS architecture and safety review, pytest and dry-run QA verification, and bilingual Arabic/English NLP and latency analysis.",
+  "version": "1.0.0",
+  "suggestedPrompts": [
+    "Review my staged Sound-OS changes for CONTRACT.md and safety invariants",
+    "Run pytest and dry-run smoke checks across Arabic, English, and dangerous intents",
+    "Diagnose why an Arabic/English voice command misparsed or exceeded latency targets"
+  ]
+}

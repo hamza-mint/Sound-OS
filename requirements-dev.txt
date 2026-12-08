@@ -1,0 +1,3 @@
+# Sound OS - Development & Testing Requirements
+-r requirements.txt
+pytest>=7.0.0,<10.0.0

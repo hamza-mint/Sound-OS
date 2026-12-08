@@ -98,15 +98,26 @@ def _find_app(app_name: str) -> Tuple[str, Dict[str, Any]] | None:
     # Fallback: run the name as a program (needed for allowlisted apps such as "telegram") but ONLY if it
     # looks like a plain program name. No path ("/x/y"), no flag ("--help"), no spaces: defense in depth in
     # case execute() is ever called without the safety layer in front of it.
-    if not _SAFE_BINARY.fullmatch(app_clean):
-        return None
-    if app_clean not in _allowed_app_names():       # same allowlist as the Safety layer (safety/allowlist.json)
-        return None
-    return app_clean, {
-        "cmd": [app_clean],
-        "process": app_clean,
-        "aliases": [app_clean]
-    }
+    if app_clean in _allowed_app_names():       # same allowlist as the Safety layer (safety/allowlist.json)
+        if not _SAFE_BINARY.fullmatch(app_clean):
+            return None
+        if app_clean == "telegram":
+            return app_clean, {
+                "cmd": ["telegram-desktop"],
+                "fallback_cmds": [["telegram-desktop"], ["Telegram"], ["telegram"]],
+                "process": "telegram-desktop",
+                "process_fallbacks": ["Telegram", "telegram"],
+                "aliases": [app_clean],
+            }
+        return app_clean, {
+            "cmd": [app_clean],
+            "process": app_clean,
+            "aliases": [app_clean]
+        }
+    discovered = actions.discover_desktop_app(app_clean)
+    if discovered and discovered["process"].lower() not in _blocked_app_names():
+        return app_clean, discovered
+    return None
 
 
 def _resolve_folder(folder_name: str) -> str:
@@ -182,7 +193,50 @@ def _validate_params(intent: str, params: dict, lang: str) -> Tuple[bool, str]:
         if message is not None and (not isinstance(message, str)):
             return False, "Invalid 'message' parameter (string required if provided)." if lang == "en" else "معامل 'message' غير صالح (مطلوب نص إن وجد)."
 
-    elif intent in ("volume_up", "volume_down", "mute", "unmute", "brightness_up", "brightness_down", "shutdown"):
+    elif intent in ("wifi_toggle", "bluetooth_toggle"):
+        state = params.get("state")
+        if state is not None and str(state).strip().lower() not in ("on", "off", "status"):
+            return False, "Invalid 'state' parameter (must be on, off, or status)."
+
+    elif intent in ("set_volume", "set_brightness"):
+        try:
+            lvl = int(params.get("level"))
+            if lvl < 0 or lvl > 100:
+                return False, "Level must be between 0 and 100."
+        except (TypeError, ValueError):
+            return False, "Invalid or missing 'level' parameter."
+
+    elif intent == "media_control":
+        if str(params.get("action") or "").strip().lower() not in ("play_pause", "next", "previous", "stop"):
+            return False, "Invalid 'action' for media_control."
+
+    elif intent == "window_control":
+        if str(params.get("action") or "").strip().lower() not in ("minimize", "maximize", "switch", "show_desktop"):
+            return False, "Invalid 'action' for window_control."
+
+    elif intent == "take_note":
+        if not str(params.get("text") or "").strip():
+            return False, "Missing or invalid 'text' for take_note."
+
+    elif intent == "set_timer":
+        try:
+            secs = int(params.get("seconds"))
+            if secs <= 0 or secs > 86400:
+                return False, "Timer seconds must be between 1 and 86400."
+        except (TypeError, ValueError):
+            return False, "Invalid or missing 'seconds' for set_timer."
+
+    elif intent == "find_file":
+        q = str(params.get("query") or "").strip()
+        if not q or "/" in q or "\\" in q or ".." in q:
+            return False, "Invalid 'query' for find_file."
+
+    elif intent in (
+        "volume_up", "volume_down", "mute", "unmute",
+        "brightness_up", "brightness_down", "shutdown", "restart",
+        "sleep", "lock_screen", "logout", "screenshot",
+        "get_time", "get_battery", "system_status", "empty_trash", "exit_app",
+    ):
         # These intents accept empty params - no validation needed
         pass
 
@@ -427,6 +481,110 @@ def _handle_exit_app(params: dict, lang: str, dry_run: bool) -> Tuple[bool, str]
     return True, msg
 
 
+
+
+def _handle_restart(params: dict, lang: str, dry_run: bool) -> Tuple[bool, str]:
+    if dry_run:
+        return True, "[DRY-RUN] Restart simulated." if lang == "en" else "[تجربة] تم محاكاة إعادة التشغيل."
+    ok, err = actions.system_restart(dry_run=False)
+    msg = ("Restarting system." if ok else f"Restart error: {err}") if lang == "en" else ("جاري إعادة تشغيل الجهاز." if ok else f"خطأ في إعادة التشغيل: {err}")
+    return ok, msg
+
+
+def _handle_sleep(params: dict, lang: str, dry_run: bool) -> Tuple[bool, str]:
+    if dry_run:
+        return True, "[DRY-RUN] Sleep mode simulated." if lang == "en" else "[تجربة] تم محاكاة وضع السكون."
+    ok, err = actions.system_sleep(dry_run=False)
+    msg = ("Putting system to sleep." if ok else f"Sleep error: {err}") if lang == "en" else ("تم إدخال الجهاز في وضع السكون." if ok else f"خطأ في وضع السكون: {err}")
+    return ok, msg
+
+
+def _handle_lock_screen(params: dict, lang: str, dry_run: bool) -> Tuple[bool, str]:
+    if dry_run:
+        return True, "[DRY-RUN] Screen lock simulated." if lang == "en" else "[تجربة] تم محاكاة قفل الشاشة."
+    ok, err = actions.lock_screen(dry_run=False)
+    msg = ("Screen locked." if ok else f"Lock error: {err}") if lang == "en" else ("تم قفل الشاشة." if ok else f"خطأ في قفل الشاشة: {err}")
+    return ok, msg
+
+
+def _handle_logout(params: dict, lang: str, dry_run: bool) -> Tuple[bool, str]:
+    if dry_run:
+        return True, "[DRY-RUN] Logout simulated." if lang == "en" else "[تجربة] تم محاكاة تسجيل الخروج."
+    ok, err = actions.system_logout(dry_run=False)
+    msg = ("Logging out." if ok else f"Logout error: {err}") if lang == "en" else ("جاري تسجيل الخروج." if ok else f"خطأ في تسجيل الخروج: {err}")
+    return ok, msg
+
+
+def _handle_screenshot(params: dict, lang: str, dry_run: bool) -> Tuple[bool, str]:
+    ok, msg = actions.take_screenshot(dry_run=dry_run)
+    if lang == "ar" and ok:
+        if dry_run:
+            return True, f"[تجربة] تم محاكاة لقطة الشاشة ({msg.split('to ')[-1].rstrip('.')})."
+        return True, f"تم حفظ لقطة الشاشة في {msg.split('to ')[-1].rstrip('.')}."
+    return ok, msg
+
+
+def _handle_get_time(params: dict, lang: str, dry_run: bool) -> Tuple[bool, str]:
+    return actions.get_current_time_date(lang=lang)
+
+
+def _handle_get_battery(params: dict, lang: str, dry_run: bool) -> Tuple[bool, str]:
+    return actions.get_battery_status(lang=lang)
+
+
+def _handle_system_status(params: dict, lang: str, dry_run: bool) -> Tuple[bool, str]:
+    return actions.get_system_status(lang=lang)
+
+
+def _handle_wifi_toggle(params: dict, lang: str, dry_run: bool) -> Tuple[bool, str]:
+    state = str(params.get("state") or "status").strip().lower()
+    return actions.control_wifi(state=state, lang=lang, dry_run=dry_run)
+
+
+def _handle_bluetooth_toggle(params: dict, lang: str, dry_run: bool) -> Tuple[bool, str]:
+    state = str(params.get("state") or "status").strip().lower()
+    return actions.control_bluetooth(state=state, lang=lang, dry_run=dry_run)
+
+
+
+
+def _handle_set_volume(params: dict, lang: str, dry_run: bool) -> Tuple[bool, str]:
+    return actions.set_volume_level(int(params.get("level", 50)), lang=lang, dry_run=dry_run)
+
+
+def _handle_set_brightness(params: dict, lang: str, dry_run: bool) -> Tuple[bool, str]:
+    return actions.set_brightness_level(int(params.get("level", 70)), lang=lang, dry_run=dry_run)
+
+
+def _handle_media_control(params: dict, lang: str, dry_run: bool) -> Tuple[bool, str]:
+    return actions.control_media(str(params.get("action", "play_pause")), lang=lang, dry_run=dry_run)
+
+
+def _handle_window_control(params: dict, lang: str, dry_run: bool) -> Tuple[bool, str]:
+    return actions.control_window(str(params.get("action", "show_desktop")), lang=lang, dry_run=dry_run)
+
+
+def _handle_take_note(params: dict, lang: str, dry_run: bool) -> Tuple[bool, str]:
+    return actions.save_note(str(params.get("text", "")), lang=lang, dry_run=dry_run)
+
+
+def _handle_set_timer(params: dict, lang: str, dry_run: bool) -> Tuple[bool, str]:
+    return actions.start_timer(
+        int(params.get("seconds", 60)),
+        label=str(params.get("label") or ""),
+        lang=lang,
+        dry_run=dry_run,
+    )
+
+
+def _handle_empty_trash(params: dict, lang: str, dry_run: bool) -> Tuple[bool, str]:
+    return actions.empty_trash_bin(dry_run=dry_run, lang=lang)
+
+
+def _handle_find_file(params: dict, lang: str, dry_run: bool) -> Tuple[bool, str]:
+    return actions.find_user_files(str(params.get("query", "")), lang=lang)
+
+
 # ---------------------------------------------------------------------------
 # Dispatch Table
 # ---------------------------------------------------------------------------
@@ -447,6 +605,24 @@ DISPATCH_TABLE = {
     "send_message": _handle_send_message,
     "shutdown": _handle_shutdown,
     "exit_app": _handle_exit_app,
+    "restart": _handle_restart,
+    "sleep": _handle_sleep,
+    "lock_screen": _handle_lock_screen,
+    "logout": _handle_logout,
+    "screenshot": _handle_screenshot,
+    "get_time": _handle_get_time,
+    "get_battery": _handle_get_battery,
+    "system_status": _handle_system_status,
+    "wifi_toggle": _handle_wifi_toggle,
+    "bluetooth_toggle": _handle_bluetooth_toggle,
+    "set_volume": _handle_set_volume,
+    "set_brightness": _handle_set_brightness,
+    "media_control": _handle_media_control,
+    "window_control": _handle_window_control,
+    "take_note": _handle_take_note,
+    "set_timer": _handle_set_timer,
+    "empty_trash": _handle_empty_trash,
+    "find_file": _handle_find_file,
 }
 
 
@@ -523,7 +699,7 @@ def execute(command: dict) -> dict:
 
         # Direct approval enforcement for dangerous commands (Slide 7 & 9)
         # Requires a single-use, intent+params-bound approval token from safety.issue_approval_token()
-        if intent in ("shutdown", "delete_file") and not dry_run:
+        if intent in ("shutdown", "delete_file", "restart", "logout", "empty_trash") and not dry_run:
             from safety import consume_approval_token
             if not consume_approval_token(command.get("approval_token"), intent, params):
                 msg = "Direct approval required for dangerous action." if lang == "en" else "يتطلب هذا الإجراء موافقة صريحة للأمان."

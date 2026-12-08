@@ -65,9 +65,9 @@ def test_fuzzy_never_changes_a_sentence_the_rules_already_understand():
 
 # Everyday sentences that are NOT commands. A false positive here = the PC does something unasked.
 NOT_COMMANDS = [
-    "الساعه كام", "احكيلي نكته", "عامل ايه", "ايه الاخبار", "افتح الباب", "افتح الحساب", "افتح الشباك",
+    "الجو عامل ايه", "احكيلي نكته", "عامل ايه", "ايه الاخبار", "افتح الباب", "افتح الحساب", "افتح الشباك",
     "اقفل الباب", "اقفل الشباك", "اقفل النور", "شكرا ليك", "صباح الخير", "انا جعان", "هو فين",
-    "what time is it", "tell me a joke", "open the door", "close the window", "how are you",
+    "what is the weather", "tell me a joke", "open the door", "close the window", "how are you",
     "good morning", "thank you", "where is my phone", "what is the capital of france",
 ]
 

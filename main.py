@@ -18,7 +18,10 @@ if _ENV_LOADED:
 if sys.platform.startswith("linux") and "DISPLAY" in os.environ and "QT_QPA_PLATFORM" not in os.environ:
     os.environ["QT_QPA_PLATFORM"] = "xcb"
 
-from audio import wait_for_wake_word, record_utterance, get_pending_command, get_pending_audio
+if __name__ == "__main__" and ("--text" in sys.argv or "--wav" in sys.argv):
+    os.environ.setdefault("SOUNDOS_NO_WARMUP", "1")
+
+from audio import wait_for_wake_word, record_utterance, get_pending_command, get_pending_audio, get_pending_meta
 from stt import transcribe, transcribe_probe
 from intent_parser import parse, parse_yes_no, split_compound
 from safety import check, notify_confirmed, issue_approval_token
@@ -245,14 +248,18 @@ def _check_repeat_open(parsed, ask_yes_no):
 _ARABIC = re.compile("[\u0600-\u06FF]")
 
 
-def _ask_close(app, ask_yes_no):
+def _ask_close(app, ask_yes_no, lang: str = "en"):
     """One short question. True = close, False = open, None = unclear."""
-    speak(f"Close {app}? Yes or no.", "en")
+    tts_env = os.environ.get("SOUNDOS_TTS_LANG", "").lower().strip()
+    if tts_env == "ar" or (tts_env != "en" and lang == "ar"):
+        speak(f"تقصد تقفل {app}؟ أيوه ولا لأ.", "ar")
+    else:
+        speak(f"Close {app}? Yes or no.", "en")
     resp = ask_yes_no()
     return parse_yes_no(resp if isinstance(resp, str) else (resp or {}).get("text", ""))
 
 
-def _resolve_open_close(text, audio, ask_yes_no, probe=None):
+def _resolve_open_close(text, audio, ask_yes_no, probe=None, lang=None):
     """Returns the text to run ("" = do nothing)."""
     if (os.environ.get("SOUNDOS_PROBE", "1") == "0" or ask_yes_no is None or audio is None
             or not text or not _ARABIC.search(text)):
@@ -269,7 +276,8 @@ def _resolve_open_close(text, audio, ask_yes_no, probe=None):
     if not verb_doubt(first["intent"], app, probe_text):
         return text                                               # the audio backs the heard verb
     print(f"[Sound OS] \u2753 Not sure if you said OPEN or CLOSE {app} (heard {text!r}, prompt-free: {probe_text!r}).")
-    answer = _ask_close(app, ask_yes_no)
+    # Respect explicit lang if passed; otherwise preserve short EN prompt unless SOUNDOS_TTS_LANG=ar
+    answer = _ask_close(app, ask_yes_no, lang=lang or "en")
     if answer is True:
         return command_text("close_app", app)
     if answer is False:
@@ -338,8 +346,23 @@ def handle(text, ask_yes_no, lang_hint=None, confidence=None):
             print(f"   • Result:   ❌ {msg} (failed in {cmd_time:.2f}s)")
 
     messages = [r.get("message", "").strip().rstrip(".") for r in results if r.get("message", "").strip()]
-    connector = " and " if lang == "en" else " و "
-    combined_msg = connector.join(messages)
+    success_count = sum(1 for r in results if r.get("success"))
+    partial_success = len(results) > 1 and 0 < success_count < len(results)
+
+    if partial_success:
+        status_parts = []
+        for r in results:
+            m = r.get("message", "").strip().rstrip(".")
+            if not m:
+                continue
+            tag = ("Succeeded" if r.get("success") else "Failed") if lang == "en" else ("نجح" if r.get("success") else "فشل")
+            status_parts.append(f"{tag}: {m}")
+        connector = "; " if lang == "en" else "؛ "
+        combined_msg = connector.join(status_parts)
+        print(f"[Sound OS] ⚠ Partial success ({success_count}/{len(results)} actions succeeded)")
+    else:
+        connector = " and " if lang == "en" else " و "
+        combined_msg = connector.join(messages)
 
     tts_lang = results[-1].get("tts_lang", lang) if results else lang
     if all_success:
@@ -369,21 +392,31 @@ def listen_utterance(resolve_open_close: bool = True, prompt_user: bool = False)
         say_bubble("Heard you, thinking...", seconds=10)
     except Exception:
         pass
-    res = transcribe(wav_path)
-    if resolve_open_close and res.get("text"):
-        res = dict(res, text=_resolve_open_close(
-            res["text"], wav_path, lambda: listen_utterance(resolve_open_close=False).get("text", ""),
-        ))
     try:
-        from audio.debug_clips import save_clip
-        save_clip(wav_path, res.get("text", ""), "cmd")        # only if SOUNDOS_SAVE_AUDIO is set
-    except Exception:
-        pass
-    cleaned = strip_own_speech(res.get("text", ""))
-    if cleaned != res.get("text", ""):
-        print(f"[Sound OS] 🔇 Ignored Dave's own voice: {res.get('text', '')!r} -> {cleaned!r}")
-        res = dict(res, text=cleaned)
-    return res
+        res = transcribe(wav_path)
+        if resolve_open_close and res.get("text"):
+            res = dict(res, text=_resolve_open_close(
+                res["text"],
+                wav_path,
+                lambda: listen_utterance(resolve_open_close=False).get("text", ""),
+                lang=res.get("lang"),
+            ))
+        try:
+            from audio.debug_clips import save_clip
+            save_clip(wav_path, res.get("text", ""), "cmd")        # only if SOUNDOS_SAVE_AUDIO is set
+        except Exception:
+            pass
+        cleaned = strip_own_speech(res.get("text", ""))
+        if cleaned != res.get("text", ""):
+            print(f"[Sound OS] 🔇 Ignored Dave's own voice: {res.get('text', '')!r} -> {cleaned!r}")
+            res = dict(res, text=cleaned)
+        return res
+    finally:
+        if wav_path and os.path.isfile(wav_path):
+            try:
+                os.unlink(wav_path)
+            except OSError:
+                pass
 
 
 def listen_text():
@@ -416,11 +449,15 @@ if __name__ == "__main__":
     if args.text:
         on_wake()
         handle(args.text, ask_yes_no=lambda: input("yes/no> "))
+        wait_until_silent(timeout=4.0)
+        stop()
     elif args.wav:
         on_wake()
         stt_res = transcribe(args.wav)
         print(f"[STT Recognized]: text={stt_res['text']!r} lang={stt_res['lang']} (confidence={'n/a' if stt_res.get('confidence') is None else format(stt_res['confidence'], '.2f')})")
         handle(stt_res["text"], ask_yes_no=lambda: input("yes/no> "), lang_hint=stt_res["lang"], confidence=stt_res.get("confidence"))
+        wait_until_silent(timeout=4.0)
+        stop()
     else:
         print("[Sound OS] Ready and listening for wake word or direct command...")
         while True:
@@ -429,10 +466,15 @@ if __name__ == "__main__":
                 print("[Sound OS] \u26A0 Wake-word listener failed (see the message above); retrying in 1 s.", flush=True)
                 time.sleep(1.0)
                 continue
+            pending_meta = get_pending_meta() or {}
             pending_cmd = get_pending_command()
             pending_audio = get_pending_audio()
             if pending_cmd:
-                pending_cmd = _resolve_open_close(pending_cmd, pending_audio, listen_text)
+                pending_lang = pending_meta.get("lang")
+                pending_conf = pending_meta.get("confidence")
+                pending_cmd = _resolve_open_close(
+                    pending_cmd, pending_audio, listen_text, lang=pending_lang
+                )
                 if not pending_cmd:
                     continue
                 print(f"\n[Sound OS] 🚀 Command captured directly: {pending_cmd!r}")
@@ -442,7 +484,12 @@ if __name__ == "__main__":
                     say_bubble("Heard you, thinking...", seconds=6)
                 except Exception:
                     pass
-                res = handle(pending_cmd, ask_yes_no=listen_text)
+                res = handle(
+                    pending_cmd,
+                    ask_yes_no=listen_text,
+                    lang_hint=pending_lang,
+                    confidence=pending_conf,
+                )
                 if res.get("exit"):
                     wait_until_silent(timeout=4.0)
                     try:

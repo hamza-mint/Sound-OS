@@ -95,6 +95,13 @@ ALLOWED = {
     "create_file": {"name"}, "open_folder": {"folder"},
     "web_search": {"query"}, "play_media": {"query"},
     "send_message": {"recipient", "message"}, "exit_app": set(),
+    "sleep": set(), "lock_screen": set(), "screenshot": set(),
+    "get_time": set(), "get_battery": set(), "system_status": set(),
+    "wifi_toggle": {"state"}, "bluetooth_toggle": {"state"},
+    "set_volume": {"level"}, "set_brightness": {"level"},
+    "media_control": {"action"}, "window_control": {"action"},
+    "take_note": {"text"}, "set_timer": {"seconds", "label"},
+    "find_file": {"query"},
 }
 
 PROMPT_BASIC = (
@@ -135,7 +142,7 @@ _EXAMPLES = [
     ("close the browser", {"intent": "close_app", "params": {"app": "firefox"}}),
     ("close it", {"intent": "close_app", "params": {"app": "current"}}),
     ("اطفي الكمبيوتر", {"intent": "unknown", "params": {}}),
-    ("الساعه كام", {"intent": "unknown", "params": {}}),
+    ("الساعه كام", {"intent": "get_time", "params": {}}),
     ("i installed vlc yesterday", {"intent": "unknown", "params": {}}),
     ("the vlc update has a bug", {"intent": "unknown", "params": {}}),
 ]

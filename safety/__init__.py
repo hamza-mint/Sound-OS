@@ -11,7 +11,7 @@ import time
 from typing import Dict, Any, Optional, Callable
 from .safety_layer import SafetyLayer, YES_WORDS, NO_WORDS
 
-DANGEROUS = {"shutdown", "delete_file"}
+DANGEROUS = {"shutdown", "delete_file", "restart", "logout", "empty_trash"}
 
 _safety_instance: Optional[SafetyLayer] = None
 

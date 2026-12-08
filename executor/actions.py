@@ -78,10 +78,9 @@ is_online = check_internet_connection
 
 
 def _run_subcommand(args: list[str], timeout_sec: float = 0.85) -> Tuple[bool, str]:
-    """Run a command safely without shell=True.
+    """Run a command safely without shell=True and terminate it cleanly on timeout.
 
     Default timeout reduced to 0.85s per CONTRACT.md §7 (executor must complete under 1 second).
-    Multi-step operations (web_search, play_media) should pass remaining budget.
     """
     if not args:
         return False, "Empty arguments list."
@@ -89,19 +88,30 @@ def _run_subcommand(args: list[str], timeout_sec: float = 0.85) -> Tuple[bool, s
     if not shutil.which(binary):
         return False, f"Required utility '{binary}' is not installed."
 
+    proc = None
     try:
-        proc = subprocess.run(
+        proc = subprocess.Popen(
             args,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
-            timeout=timeout_sec,
         )
+        out, err = proc.communicate(timeout=timeout_sec)
         if proc.returncode == 0:
-            return True, proc.stdout.strip()
-        err = proc.stderr.strip() or proc.stdout.strip()
-        return False, err or f"Process exited with code {proc.returncode}."
+            return True, (out or "").strip()
+        msg = (err or "").strip() or (out or "").strip()
+        return False, msg or f"Process exited with code {proc.returncode}."
     except subprocess.TimeoutExpired:
+        if proc is not None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=0.15)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+            try:
+                proc.communicate(timeout=0.1)
+            except Exception:
+                pass
         return False, f"Command timed out after {timeout_sec}s."
     except (OSError, subprocess.SubprocessError) as exc:
         return False, str(exc)
@@ -704,22 +714,35 @@ def _save_created(paths: set) -> None:
                     pass
 
 
+def _resolve_user_file_path(filename: str, allow_default: bool = False) -> Tuple[Optional[Path], Optional[Path], Optional[str]]:
+    """Validate a user filename against path traversal and resolve base directory + target Path."""
+    raw = filename or ""
+    if not raw and not allow_default:
+        return None, None, "Invalid filename: path traversal is not permitted."
+    if "/" in raw or "\\" in raw or ".." in raw or "\x00" in raw or (raw and os.path.isabs(raw)):
+        return None, None, "Invalid filename: path traversal is not permitted."
+
+    clean_name = os.path.basename(raw).strip() if raw else ""
+    if not clean_name:
+        if not allow_default:
+            return None, None, "Invalid filename: path traversal is not permitted."
+        clean_name = "new_file.txt"
+
+    dest_dir = Path(os.environ.get("SOUNDOS_FILES_DIR", str(Path.home()))).expanduser()
+    return dest_dir, dest_dir / clean_name, None
+
+
 def create_user_file(filename: str = "new_file.txt") -> Tuple[bool, str]:
     """Create a new empty file inside the user's home directory (~).
 
     Rejects if file already exists (no overwrite).
     """
-    clean_name = os.path.basename(filename).strip() if filename else "new_file.txt"
-    if not clean_name:
-        clean_name = "new_file.txt"
+    dest_dir, target_file, err = _resolve_user_file_path(filename, allow_default=True)
+    if err:
+        return False, err
 
-    if "/" in filename or "\\" in filename or ".." in filename or os.path.isabs(filename):
-        return False, "Invalid filename: path traversal is not permitted."
-
-    dest_dir = Path(os.environ.get("SOUNDOS_FILES_DIR", str(Path.home()))).expanduser()
     dest_dir.mkdir(parents=True, exist_ok=True)
-    target_file = dest_dir / clean_name
-
+    clean_name = target_file.name
     if target_file.exists():
         return False, f"File '{clean_name}' already exists."
 
@@ -736,20 +759,17 @@ def delete_user_file(filename: str, dry_run: bool = False) -> Tuple[bool, str]:
     Safely delete file by sending it to trash via gio trash.
     Checks the user's home directory (~), falling back to ~/SoundOS_Files/.
     """
-    if not filename or "/" in filename or "\\" in filename or ".." in filename or os.path.isabs(filename):
-        return False, "Invalid filename: path traversal is not permitted."
+    dest_dir, target_file, err = _resolve_user_file_path(filename, allow_default=False)
+    if err:
+        return False, err
 
-    dest_dir = Path(os.environ.get("SOUNDOS_FILES_DIR", str(Path.home()))).expanduser()
-    target_file = dest_dir / filename
     if not (target_file.exists() or target_file.is_symlink()):
-        target_file = SAFE_FILES_DIR / filename
+        target_file = SAFE_FILES_DIR / target_file.name
 
     if not (target_file.exists() or target_file.is_symlink()):
         return False, f"File '{filename}' does not exist in {dest_dir}."
 
-    # One policy (CONTRACT.md rule 5): only a plain FILE that is either inside ~/SoundOS_Files, or that Sound OS
-    # itself created earlier (files made by "create file" land in ~). The full path is resolved first, so symlinks
-    # and traversal cannot escape; any other file in the home folder is refused.
+    # One policy (CONTRACT.md rule 5): only a plain FILE inside ~/SoundOS_Files, or created by Sound OS earlier.
     if target_file.is_symlink() or not target_file.is_file():
         return False, f"'{filename}' is not a regular file; refusing to delete it."
     real = target_file.resolve()
@@ -770,21 +790,6 @@ def delete_user_file(filename: str, dry_run: bool = False) -> Tuple[bool, str]:
         _save_created(_load_created() - {str(real)})
         return True, f"File '{filename}' moved to trash."
     return False, f"Trash deletion failed: {out}"
-
-
-def _run_subcommand(cmd: list, timeout_sec: float = 0.85) -> Tuple[bool, str]:
-    """Run a subprocess command with timeout, returning (success, output)."""
-    try:
-        result = subprocess.run(
-            cmd, capture_output=True, text=True, timeout=timeout_sec
-        )
-        if result.returncode == 0:
-            return True, result.stdout.strip()
-        return False, result.stderr.strip() or f"exit code {result.returncode}"
-    except subprocess.TimeoutExpired:
-        return False, "timeout"
-    except (OSError, subprocess.SubprocessError) as exc:
-        return False, str(exc)
 
 
 # ---------------------------------------------------------
@@ -869,3 +874,483 @@ def system_shutdown(dry_run: bool = False) -> Tuple[bool, str]:
     if ok:
         return True, "System powering off."
     return False, f"Shutdown command failed: {out}"
+
+
+# ---------------------------------------------------------
+# Jarvis OS Group 1 & 2 Actions: Power/Session & Device Info
+# ---------------------------------------------------------
+def system_restart(dry_run: bool = False) -> Tuple[bool, str]:
+    """Safely restart the system via systemctl."""
+    if dry_run:
+        return True, "[DRY-RUN] Simulated system restart."
+    if not shutil.which("systemctl"):
+        return False, "'systemctl' is not available."
+    ok, out = _run_subcommand(["systemctl", "reboot"])
+    return (True, "Restarting system.") if ok else (False, f"Restart command failed: {out}")
+
+
+def system_sleep(dry_run: bool = False) -> Tuple[bool, str]:
+    """Suspend the computer via systemctl suspend."""
+    if dry_run:
+        return True, "[DRY-RUN] Simulated sleep mode."
+    if not shutil.which("systemctl"):
+        return False, "'systemctl' is not available."
+    ok, out = _run_subcommand(["systemctl", "suspend"])
+    return (True, "Putting system to sleep.") if ok else (False, f"Sleep command failed: {out}")
+
+
+def lock_screen(dry_run: bool = False) -> Tuple[bool, str]:
+    """Lock the current desktop session across X11/Wayland/XFCE."""
+    if dry_run:
+        return True, "[DRY-RUN] Simulated screen lock."
+    for cmd in (
+        ["loginctl", "lock-session"],
+        ["xdg-screensaver", "lock"],
+        ["dm-tool", "lock"],
+        ["gnome-screensaver-command", "-l"],
+    ):
+        if shutil.which(cmd[0]):
+            ok, _ = _run_subcommand(cmd)
+            if ok:
+                return True, "Screen locked."
+    return False, "No supported screen locker utility found."
+
+
+def system_logout(dry_run: bool = False) -> Tuple[bool, str]:
+    """Log out of the current desktop session."""
+    if dry_run:
+        return True, "[DRY-RUN] Simulated logout."
+    user = os.environ.get("USER") or ""
+    candidates = [
+        ["xfce4-session-logout", "--logout"],
+        ["gnome-session-quit", "--logout", "--no-prompt"],
+    ]
+    if user:
+        candidates.append(["loginctl", "terminate-user", user])
+    for cmd in candidates:
+        if shutil.which(cmd[0]):
+            ok, _ = _run_subcommand(cmd)
+            if ok:
+                return True, "Logging out."
+    return False, "No supported logout command found."
+
+
+def take_screenshot(dry_run: bool = False) -> Tuple[bool, str]:
+    """Capture a full-screen PNG into ~/Pictures."""
+    from datetime import datetime
+    pics_dir = Path.home() / "Pictures"
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    dest = pics_dir / f"screenshot_{stamp}.png"
+    if dry_run:
+        return True, f"[DRY-RUN] Simulated screenshot saved to {dest}."
+    pics_dir.mkdir(parents=True, exist_ok=True)
+    for cmd in (
+        ["xfce4-screenshooter", "-f", "-s", str(dest)],
+        ["gnome-screenshot", "-f", str(dest)],
+        ["grim", str(dest)],
+        ["scrot", str(dest)],
+        ["import", "-window", "root", str(dest)],
+    ):
+        if shutil.which(cmd[0]):
+            ok, out = _run_subcommand(cmd, timeout_sec=0.9)
+            if ok:
+                return True, f"Screenshot saved to {dest}."
+            return False, f"Screenshot failed: {out}"
+    return False, "No screenshot tool found (install xfce4-screenshooter, gnome-screenshot, grim, or scrot)."
+
+
+def get_current_time_date(lang: str = "en") -> Tuple[bool, str]:
+    """Return formatted local time and date."""
+    from datetime import datetime
+    now = datetime.now()
+    if lang == "ar":
+        hour_12 = now.strftime("%I").lstrip("0") or "12"
+        minute = now.strftime("%M")
+        ampm = "صباحاً" if now.hour < 12 else "مساءً"
+        date_str = now.strftime("%Y-%m-%d")
+        return True, f"الساعة {hour_12}:{minute} {ampm}، والتاريخ {date_str}."
+    return True, f"It is {now.strftime('%I:%M %p').lstrip('0')} on {now.strftime('%A, %B %d, %Y')}."
+
+
+def get_battery_status(lang: str = "en") -> Tuple[bool, str]:
+    """Read battery percentage and charging state from sysfs or acpi."""
+    ps_dir = Path("/sys/class/power_supply")
+    if ps_dir.exists():
+        for entry in sorted(ps_dir.iterdir()):
+            if entry.name.startswith("BAT"):
+                try:
+                    cap = (entry / "capacity").read_text(encoding="utf-8").strip()
+                    status = (entry / "status").read_text(encoding="utf-8").strip()
+                    if lang == "ar":
+                        state_ar = {
+                            "Charging": "والشاحن متصل",
+                            "Discharging": "على البطارية",
+                            "Full": "ومشحونة بالكامل",
+                        }.get(status, status)
+                        return True, f"البطارية {cap}% ({state_ar})."
+                    return True, f"Battery is at {cap}% ({status})."
+                except OSError:
+                    continue
+    if shutil.which("acpi"):
+        ok, out = _run_subcommand(["acpi", "-b"])
+        if ok and out:
+            return True, out
+    msg = "لا توجد بطارية متصلة على هذا الجهاز (يعمل على الكهرباء/جهاز مكتبي)." if lang == "ar" else "No battery detected (running on AC power or desktop/VM)."
+    return True, msg
+
+
+def get_system_status(lang: str = "en") -> Tuple[bool, str]:
+    """Read RAM usage, CPU load, and free home disk space without external binaries."""
+    mem_total_kb = mem_avail_kb = 0
+    try:
+        for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
+            if line.startswith("MemTotal:"):
+                mem_total_kb = int(line.split()[1])
+            elif line.startswith("MemAvailable:"):
+                mem_avail_kb = int(line.split()[1])
+    except OSError:
+        pass
+    mem_used_pct = int(round(((mem_total_kb - mem_avail_kb) / mem_total_kb) * 100)) if mem_total_kb else 0
+    mem_used_gb = round((mem_total_kb - mem_avail_kb) / (1024 * 1024), 1) if mem_total_kb else 0.0
+    mem_total_gb = round(mem_total_kb / (1024 * 1024), 1) if mem_total_kb else 0.0
+
+    try:
+        load1 = round(os.getloadavg()[0], 2)
+    except (OSError, AttributeError):
+        load1 = 0.0
+
+    usage = shutil.disk_usage(Path.home())
+    free_gb = round(usage.free / (1024 ** 3), 1)
+    if lang == "ar":
+        return True, (
+            f"استهلاك الرام {mem_used_pct}% ({mem_used_gb} من {mem_total_gb} جيجابايت)، "
+            f"ضغط المعالج {load1}، والمساحة الفاضية {free_gb} جيجابايت."
+        )
+    return True, (
+        f"RAM usage is {mem_used_pct}% ({mem_used_gb}/{mem_total_gb} GB), "
+        f"CPU load {load1}, and {free_gb} GB free disk space."
+    )
+
+
+def control_wifi(state: str = "status", lang: str = "en", dry_run: bool = False) -> Tuple[bool, str]:
+    """Control or query Wi-Fi via nmcli."""
+    if dry_run:
+        return True, (f"[DRY-RUN] Wi-Fi {state}." if lang == "en" else f"[تجربة] الواي فاي: {state}.")
+    if not shutil.which("nmcli"):
+        return False, ("'nmcli' is not available." if lang == "en" else "أداة 'nmcli' غير متوفرة.")
+    if state in ("on", "off"):
+        ok, out = _run_subcommand(["nmcli", "radio", "wifi", state])
+        if ok:
+            if lang == "ar":
+                return True, ("تم تشغيل الواي فاي." if state == "on" else "تم إيقاف الواي فاي.")
+            return True, (f"Wi-Fi turned {state}.")
+        return False, out
+    ok, out = _run_subcommand(["nmcli", "radio", "wifi"])
+    if ok:
+        return True, (f"حالة الواي فاي: {out}." if lang == "ar" else f"Wi-Fi status: {out}.")
+    return False, out
+
+
+def control_bluetooth(state: str = "status", lang: str = "en", dry_run: bool = False) -> Tuple[bool, str]:
+    """Control or query Bluetooth via bluetoothctl / rfkill."""
+    if dry_run:
+        return True, (f"[DRY-RUN] Bluetooth {state}." if lang == "en" else f"[تجربة] البلوتوث: {state}.")
+    if shutil.which("bluetoothctl"):
+        if state in ("on", "off"):
+            ok, out = _run_subcommand(["bluetoothctl", "power", state])
+            if ok:
+                if lang == "ar":
+                    return True, ("تم تشغيل البلوتوث." if state == "on" else "تم إيقاف البلوتوث.")
+                return True, f"Bluetooth turned {state}."
+            return False, out
+        ok, out = _run_subcommand(["bluetoothctl", "show"])
+        if ok:
+            powered = "on" if "Powered: yes" in out else "off"
+            return True, (f"حالة البلوتوث: {powered}." if lang == "ar" else f"Bluetooth is {powered}.")
+        return False, out
+    if shutil.which("rfkill") and state in ("on", "off"):
+        cmd = ["rfkill", "unblock" if state == "on" else "block", "bluetooth"]
+        ok, out = _run_subcommand(cmd)
+        if ok:
+            return True, (("تم تشغيل البلوتوث." if state == "on" else "تم إيقاف البلوتوث.") if lang == "ar" else f"Bluetooth turned {state}.")
+        return False, out
+    return False, ("Bluetooth utility is not available." if lang == "en" else "أداة البلوتوث غير متوفرة.")
+
+
+# ---------------------------------------------------------
+# Jarvis OS Group 3 & 4 Actions: Media, Windows, Desktop Discovery, Notes/Timer/Trash/Find
+# ---------------------------------------------------------
+_DESKTOP_CACHE: Optional[Dict[str, Dict[str, Any]]] = None
+_DESKTOP_CACHE_LOCK = threading.Lock()
+_SAFE_EXEC_BIN = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._+-]{0,48}$")
+_NEVER_LAUNCH_BINS = {
+    "rm", "dd", "mkfs", "sudo", "su", "bash", "sh", "zsh", "fish", "dash",
+    "chmod", "chown", "kill", "pkill", "killall", "reboot", "poweroff", "shutdown",
+    "format", "python", "python3", "perl", "ruby", "nc", "ncat", "curl", "wget",
+}
+
+
+def discover_desktop_apps() -> Dict[str, Dict[str, Any]]:
+    """Discover installed safe GUI .desktop apps under standard XDG directories."""
+    global _DESKTOP_CACHE
+    with _DESKTOP_CACHE_LOCK:
+        if _DESKTOP_CACHE is not None:
+            return _DESKTOP_CACHE
+        found: Dict[str, Dict[str, Any]] = {}
+        dirs = [
+            Path("/usr/share/applications"),
+            Path("/usr/local/share/applications"),
+            Path.home() / ".local" / "share" / "applications",
+        ]
+        for d in dirs:
+            if not d.is_dir():
+                continue
+            for entry in sorted(d.glob("*.desktop")):
+                try:
+                    name = ""
+                    exec_line = ""
+                    no_display = False
+                    app_type = ""
+                    for line in entry.read_text(encoding="utf-8", errors="ignore").splitlines():
+                        if line.startswith("[") and line != "[Desktop Entry]":
+                            break
+                        if line.startswith("NoDisplay=") and line.split("=", 1)[1].strip().lower() == "true":
+                            no_display = True
+                        elif line.startswith("Type="):
+                            app_type = line.split("=", 1)[1].strip().lower()
+                        elif line.startswith("Name=") and not name:
+                            name = line.split("=", 1)[1].strip().lower()
+                        elif line.startswith("Exec=") and not exec_line:
+                            exec_line = line.split("=", 1)[1].strip()
+                    if no_display or (app_type and app_type != "application") or not exec_line:
+                        continue
+                    tokens = exec_line.split()
+                    while tokens and "=" in tokens[0]:
+                        tokens.pop(0)
+                    if not tokens:
+                        continue
+                    bin_name = os.path.basename(tokens[0].strip('"').strip("'"))
+                    if not _SAFE_EXEC_BIN.fullmatch(bin_name) or bin_name.lower() in _NEVER_LAUNCH_BINS:
+                        continue
+                    stem = entry.stem.lower()
+                    cfg = {"cmd": [bin_name], "process": bin_name, "aliases": [stem, name] if name else [stem]}
+                    for key in {stem, name, bin_name.lower()}:
+                        if key and key not in found:
+                            found[key] = cfg
+                except OSError:
+                    continue
+        _DESKTOP_CACHE = found
+        return _DESKTOP_CACHE
+
+
+def discover_desktop_app(app_name: str) -> Optional[Dict[str, Any]]:
+    """Return safe launch config for an installed .desktop app matching app_name, or None."""
+    key = (app_name or "").strip().lower()
+    if not key or key in _NEVER_LAUNCH_BINS:
+        return None
+    return discover_desktop_apps().get(key)
+
+
+def set_volume_level(level: int, lang: str = "en", dry_run: bool = False) -> Tuple[bool, str]:
+    """Set master volume to an explicit percentage (0..100)."""
+    pct = max(0, min(100, int(level)))
+    if dry_run:
+        return True, (f"[DRY-RUN] Volume set to {pct}%." if lang == "en" else f"[تجربة] تم ضبط الصوت على {pct}%.")
+    if shutil.which("wpctl"):
+        _run_subcommand(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0"])
+        ok, out = _run_subcommand(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{pct}%"])
+        if ok:
+            return True, (f"Volume set to {pct}%." if lang == "en" else f"تم ضبط الصوت على {pct}%.")
+    if shutil.which("pactl"):
+        _run_subcommand(["pactl", "set-sink-mute", "@DEFAULT_SINK@", "0"])
+        ok, out = _run_subcommand(["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{pct}%"])
+        if ok:
+            return True, (f"Volume set to {pct}%." if lang == "en" else f"تم ضبط الصوت على {pct}%.")
+    if shutil.which("amixer"):
+        ok, out = _run_subcommand(["amixer", "sset", "Master", f"{pct}%", "unmute"])
+        if ok:
+            return True, (f"Volume set to {pct}%." if lang == "en" else f"تم ضبط الصوت على {pct}%.")
+    return False, ("No audio mixer utility found." if lang == "en" else "لم يتم العثور على أداة التحكم بالصوت.")
+
+
+def set_brightness_level(level: int, lang: str = "en", dry_run: bool = False) -> Tuple[bool, str]:
+    """Set display brightness to an explicit percentage (clamped 10..100 for safety)."""
+    pct = max(10, min(100, int(level)))
+    if dry_run:
+        return True, (f"[DRY-RUN] Brightness set to {pct}%." if lang == "en" else f"[تجربة] تم ضبط السطوع على {pct}%.")
+    if shutil.which("brightnessctl"):
+        ok, _ = _run_subcommand(["brightnessctl", "set", f"{pct}%"])
+        if ok:
+            return True, (f"Brightness set to {pct}%." if lang == "en" else f"تم ضبط السطوع على {pct}%.")
+    # VM/X11 fallback via xrandr gamma (map 10..100% -> 0.2..1.0)
+    if shutil.which("xrandr"):
+        ok, out = _run_subcommand(["xrandr", "--current"])
+        if ok:
+            connected = next((ln.split()[0] for ln in out.splitlines() if " connected" in ln), None)
+            if connected:
+                gamma = round(max(0.2, min(1.5, pct / 100.0)), 2)
+                g_ok, _ = _run_subcommand(["xrandr", "--output", connected, "--gamma", f"{gamma}:{gamma}:{gamma}"])
+                if g_ok:
+                    try:
+                        BRIGHTNESS_STATE_FILE.write_text(str(gamma))
+                    except OSError:
+                        pass
+                    return True, (f"Brightness set to {pct}%." if lang == "en" else f"تم ضبط السطوع على {pct}%.")
+    return False, ("Brightness control is unavailable." if lang == "en" else "تعذر ضبط السطوع على هذا الجهاز.")
+
+
+def control_media(action: str, lang: str = "en", dry_run: bool = False) -> Tuple[bool, str]:
+    """Control active media player (play_pause, next, previous, stop) via playerctl."""
+    valid = {"play_pause": "play-pause", "next": "next", "previous": "previous", "stop": "stop"}
+    arg = valid.get(action)
+    if not arg:
+        return False, ("Unsupported media action." if lang == "en" else "إجراء وسائط غير مدعوم.")
+    if dry_run:
+        return True, (f"[DRY-RUN] Media: {action}." if lang == "en" else f"[تجربة] التحكم بالوسائط: {action}.")
+    if not shutil.which("playerctl"):
+        return False, ("'playerctl' is not installed." if lang == "en" else "أداة 'playerctl' غير مثبتة.")
+    ok, out = _run_subcommand(["playerctl", arg])
+    if ok:
+        ar_labels = {"play_pause": "تم تبديل تشغيل/إيقاف الوسائط.", "next": "تم الانتقال للتالي.", "previous": "تم الرجوع للسابق.", "stop": "تم إيقاف الوسائط."}
+        en_labels = {"play_pause": "Toggled media playback.", "next": "Skipped to next track.", "previous": "Went to previous track.", "stop": "Stopped media playback."}
+        return True, (ar_labels[action] if lang == "ar" else en_labels[action])
+    return False, (f"Media control failed: {out}" if lang == "en" else f"تعذر التحكم في الوسائط: {out}")
+
+
+def control_window(action: str, lang: str = "en", dry_run: bool = False) -> Tuple[bool, str]:
+    """Manage desktop windows (minimize, maximize, switch, show_desktop) on X11."""
+    if action not in {"minimize", "maximize", "switch", "show_desktop"}:
+        return False, ("Unsupported window action." if lang == "en" else "إجراء نوافذ غير مدعوم.")
+    if dry_run:
+        return True, (f"[DRY-RUN] Window action: {action}." if lang == "en" else f"[تجربة] إجراء نافذة: {action}.")
+    if _is_wayland() and not shutil.which("wmctrl"):
+        return False, ("Window automation is limited under Wayland." if lang == "en" else "التحكم في النوافذ محدود على جلسة Wayland.")
+    if action == "show_desktop":
+        if shutil.which("wmctrl"):
+            ok, out = _run_subcommand(["wmctrl", "-k", "on"])
+            if ok:
+                return True, ("Showing desktop." if lang == "en" else "تم إظهار سطح المكتب.")
+        if shutil.which("xdotool"):
+            ok, _ = _run_subcommand(["xdotool", "key", "Super_L+d"])
+            if ok:
+                return True, ("Showing desktop." if lang == "en" else "تم إظهار سطح المكتب.")
+    elif action == "minimize":
+        if shutil.which("xdotool"):
+            ok, _ = _run_subcommand(["xdotool", "getactivewindow", "windowminimize"])
+            if ok:
+                return True, ("Window minimized." if lang == "en" else "تم تصغير النافذة.")
+        if shutil.which("wmctrl"):
+            ok, _ = _run_subcommand(["wmctrl", "-r", ":ACTIVE:", "-b", "add,hidden"])
+            if ok:
+                return True, ("Window minimized." if lang == "en" else "تم تصغير النافذة.")
+    elif action == "maximize":
+        if shutil.which("wmctrl"):
+            ok, _ = _run_subcommand(["wmctrl", "-r", ":ACTIVE:", "-b", "add,maximized_vert,maximized_horz"])
+            if ok:
+                return True, ("Window maximized." if lang == "en" else "تم تكبير النافذة.")
+    elif action == "switch":
+        if shutil.which("xdotool"):
+            ok, _ = _run_subcommand(["xdotool", "key", "alt+Tab"])
+            if ok:
+                return True, ("Switched window." if lang == "en" else "تم التبديل بين النوافذ.")
+    return False, ("Required window tool (wmctrl/xdotool) not available." if lang == "en" else "أدوات إدارة النوافذ (wmctrl/xdotool) غير متوفرة.")
+
+
+def save_note(text: str, lang: str = "en", dry_run: bool = False) -> Tuple[bool, str]:
+    """Append a quick note safely inside ~/SoundOS_Files/notes.md."""
+    from datetime import datetime
+    clean = (text or "").strip()
+    if not clean:
+        return False, ("Note text is empty." if lang == "en" else "نص الملاحظة فارغ.")
+    notes_file = SAFE_FILES_DIR / "notes.md"
+    if dry_run:
+        return True, (f"[DRY-RUN] Note saved: {clean}" if lang == "en" else f"[تجربة] تم حفظ الملاحظة: {clean}")
+    try:
+        notes_file.parent.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
+        with open(notes_file, "a", encoding="utf-8") as f:
+            f.write(f"- [{stamp}] {clean}\n")
+        _save_created(_load_created() | {str(notes_file.resolve())})
+        return True, (f"Saved note to {notes_file.name}." if lang == "en" else f"تم حفظ الملاحظة في {notes_file.name}.")
+    except OSError as exc:
+        return False, (f"Failed to save note: {exc}" if lang == "en" else f"فشل حفظ الملاحظة: {exc}")
+
+
+_ACTIVE_TIMERS: list[threading.Timer] = []
+
+
+def start_timer(seconds: int, label: str = "", lang: str = "en", dry_run: bool = False) -> Tuple[bool, str]:
+    """Schedule a non-blocking daemon timer that notifies + speaks when elapsed."""
+    secs = int(seconds)
+    if secs <= 0 or secs > 86400:
+        return False, ("Timer duration must be between 1s and 24h." if lang == "en" else "مدة المؤقت يجب أن تكون بين ثانية و24 ساعة.")
+    desc = (label or "").strip()
+    if dry_run:
+        return True, (f"[DRY-RUN] Timer set for {secs}s." if lang == "en" else f"[تجربة] تم ضبط مؤقت لمدة {secs} ثانية.")
+
+    def _ring():
+        try:
+            import ui_tts
+            msg = (f"Timer finished{': ' + desc if desc else '!'}" if lang == "en"
+                   else f"انتهى المؤقت{': ' + desc if desc else '!'}")
+            ui_tts.notify("Sound OS Timer", msg)
+            ui_tts.speak(msg, lang)
+        except Exception:
+            pass
+
+    t = threading.Timer(float(secs), _ring)
+    t.daemon = True
+    t.start()
+    _ACTIVE_TIMERS.append(t)
+    if lang == "ar":
+        return True, f"تم ضبط مؤقت لمدة {secs} ثانية{(' لـ ' + desc) if desc else ''}."
+    return True, f"Timer set for {secs} seconds{(' (' + desc + ')') if desc else ''}."
+
+
+def empty_trash_bin(dry_run: bool = False, lang: str = "en") -> Tuple[bool, str]:
+    """Empty the user's desktop trash bin via gio trash --empty."""
+    if dry_run:
+        return True, ("[DRY-RUN] Simulated emptying trash." if lang == "en" else "[تجربة] تم محاكاة تفريغ سلة المهملات.")
+    if not shutil.which("gio"):
+        return False, ("'gio' utility is missing." if lang == "en" else "أداة 'gio' غير متوفرة.")
+    ok, out = _run_subcommand(["gio", "trash", "--empty"])
+    if ok:
+        return True, ("Trash emptied." if lang == "en" else "تم تفريغ سلة المهملات.")
+    return False, (f"Failed to empty trash: {out}" if lang == "en" else f"فشل تفريغ السلة: {out}")
+
+
+def find_user_files(query: str, lang: str = "en") -> Tuple[bool, str]:
+    """Safely search for files by name inside ~/SoundOS_Files, Documents, Downloads, Desktop."""
+    q = (query or "").strip().lower()
+    if not q or "/" in q or "\\" in q or ".." in q:
+        return False, ("Invalid search query." if lang == "en" else "كلمة بحث غير صالحة.")
+    roots = [
+        SAFE_FILES_DIR,
+        Path.home() / "Documents",
+        Path.home() / "Downloads",
+        Path.home() / "Desktop",
+    ]
+    matches = []
+    seen = set()
+    for root in roots:
+        if not root.is_dir():
+            continue
+        root_real = root.resolve()
+        for dirpath, dirnames, filenames in os.walk(root_real, followlinks=False):
+            dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+            for fn in filenames:
+                if q in fn.lower():
+                    p = str(Path(dirpath) / fn)
+                    if p not in seen:
+                        seen.add(p)
+                        matches.append(p)
+                        if len(matches) >= 5:
+                            break
+            if len(matches) >= 5:
+                break
+        if len(matches) >= 5:
+            break
+    if not matches:
+        return False, (f"No files found matching '{query}'." if lang == "en" else f"لم أجد ملفات تطابق '{query}'.")
+    names = ", ".join(Path(m).name for m in matches)
+    return True, (f"Found: {names}" if lang == "en" else f"وجدت: {names}")
