@@ -446,6 +446,16 @@ def _classify(text: str, full_decode=None):
     return ("heard", text)
 
 
+
+def _tts_is_speaking() -> bool:
+    """True while Dave's TTS is actively playing, so wakeword drains the mic instead of recording echo."""
+    try:
+        from ui_tts.dave_voice import is_speaking
+        return bool(is_speaking())
+    except Exception:
+        return False
+
+
 def _wait_phrase_or_enter() -> bool:
     """Wake on 'Hey Dave' / 'Hi Dave', combined wake+command, or direct command using continuous stream VAD.
     Enhanced with spectral noise threshold and spectral gating for better noise immunity."""
@@ -478,6 +488,11 @@ def _wait_phrase_or_enter() -> bool:
     threshold = 300.0
     calibrated = False
     blocks_read = 0
+    try:
+        echo_tail = max(0.0, min(2.0, float(os.environ.get("SOUNDOS_ECHO_TAIL", "0.35"))))
+    except (TypeError, ValueError):
+        echo_tail = 0.35
+    echo_block_until = 0.0
 
     try:
         while True:
@@ -492,6 +507,22 @@ def _wait_phrase_or_enter() -> bool:
             blocks_read += 1
             if blocks_read <= 2:
                 # Discard the very first 2 blocks (60 ms) to let hardware settle without pops
+                continue
+
+            if _tts_is_speaking():
+                echo_block_until = time.monotonic() + echo_tail
+                started = False
+                loud_run = 0
+                silent_run = 0
+                speech_frames = []
+                preroll.clear()
+                continue
+            if time.monotonic() < echo_block_until:
+                started = False
+                loud_run = 0
+                silent_run = 0
+                speech_frames = []
+                preroll.clear()
                 continue
 
             level = rms(block)

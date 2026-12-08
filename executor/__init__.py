@@ -8,8 +8,10 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 import urllib.parse
+import uuid
 from pathlib import Path
 from typing import Dict, Any, Tuple
 
@@ -33,29 +35,45 @@ except Exception:
 
 
 _POLICY_CACHE = None
+_POLICY_LOCK = threading.Lock()
+ALLOWLIST_PATH = Path(__file__).resolve().parent.parent / "safety" / "allowlist.json"
 
 
-def _allowlist_policy() -> Tuple[set, set, set]:
-    """Load (allowed_apps, blocked_apps, blocked_intents) from safety/allowlist.json."""
+def reload_allowlist() -> bool:
+    """Clear cached allowlist policy and reload from disk. Returns True on valid load."""
     global _POLICY_CACHE
-    if _POLICY_CACHE is None:
+    with _POLICY_LOCK:
+        _POLICY_CACHE = None
+    return _allowlist_policy()[3]
+
+
+def _allowlist_policy() -> Tuple[set, set, set, bool]:
+    """Load (allowed_apps, blocked_apps, blocked_intents, ok) from safety/allowlist.json.
+    Never caches a failed load (F-08) and fails closed on missing/invalid config (F-03)."""
+    global _POLICY_CACHE
+    with _POLICY_LOCK:
+        if _POLICY_CACHE is not None:
+            return _POLICY_CACHE
         try:
-            path = Path(__file__).resolve().parent.parent / "safety" / "allowlist.json"
-            with open(path, "r", encoding="utf-8") as f:
+            with open(ALLOWLIST_PATH, "r", encoding="utf-8") as f:
                 data = json.load(f)
-            _POLICY_CACHE = (
+            if not isinstance(data, dict):
+                raise ValueError("allowlist.json root must be a JSON object")
+            policy = (
                 {str(a).strip().lower() for a in data.get("allowed_apps", [])},
                 {str(a).strip().lower() for a in data.get("blocked_apps", [])},
                 {str(i).strip() for i in data.get("blocked_intents", [])},
+                True,
             )
-        except Exception:
-            _POLICY_CACHE = (set(), set(), set())
-    return _POLICY_CACHE
+            _POLICY_CACHE = policy
+            return policy
+        except Exception as exc:
+            logger.error("Failed to load allowlist policy (%s): %s", ALLOWLIST_PATH, exc)
+            return (set(), set(), set(), False)
 
 
 def _allowed_app_names() -> set:
-    """Lower-cased `allowed_apps` of safety/allowlist.json, so the executor enforces the SAME policy as Safety even
-    when it is called directly. If the file cannot be read, nothing outside apps.json is allowed."""
+    """Lower-cased `allowed_apps` of safety/allowlist.json."""
     return _allowlist_policy()[0]
 
 
@@ -68,11 +86,11 @@ def _blocked_intents() -> set:
 
 
 def _is_app_permitted(requested: str, canonical: str) -> bool:
-    if requested in _blocked_app_names() or canonical in _blocked_app_names():
+    allowed, blocked, _, ok = _allowlist_policy()
+    if not ok or not allowed:
         return False
-    allowed = _allowed_app_names()
-    if not allowed:
-        return True
+    if requested in blocked or canonical in blocked:
+        return False
     return canonical in allowed and (requested == canonical or requested in allowed)
 
 
@@ -81,7 +99,8 @@ def _find_app(app_name: str) -> Tuple[str, Dict[str, Any]] | None:
     if not app_name:
         return None
     app_clean = app_name.strip().lower()
-    if app_clean in _blocked_app_names():
+    allowed_set, blocked_set, _, policy_ok = _allowlist_policy()
+    if not policy_ok or not allowed_set or app_clean in blocked_set:
         return None
 
     # Exact canonical match
@@ -631,6 +650,24 @@ import threading
 from typing import Callable
 
 
+_ACTIVE_OPS: set[tuple[str, str]] = set()
+_ACTIVE_OPS_LOCK = threading.Lock()
+_LAST_META_LOCK = threading.Lock()
+_LAST_RESULT_META: dict = {"status": "unknown", "operation_id": ""}
+
+
+def get_last_result_meta() -> dict:
+    """Return structured status and operation_id for the most recent execute() call."""
+    with _LAST_META_LOCK:
+        return dict(_LAST_RESULT_META)
+
+
+def _set_last_meta(status: str, operation_id: str) -> None:
+    with _LAST_META_LOCK:
+        _LAST_RESULT_META["status"] = status
+        _LAST_RESULT_META["operation_id"] = operation_id
+
+
 def _run_with_timeout(func: Callable, timeout_sec: float, *args, **kwargs) -> Tuple[bool, str]:
     """
     Run a function with a hard timeout using threading.
@@ -717,10 +754,40 @@ def execute(command: dict) -> dict:
         timeout_msg_ar = "انتهت مهلة انتظار النتيجة، وقد يكون الأمر لا يزال يعمل (لم يتم إلغاؤه)."
         timeout_msg = timeout_msg_en if lang == "en" else timeout_msg_ar
 
-        success, message = _run_with_timeout(handler, _MAX_EXECUTION_SECS, params, lang, dry_run)
+        op_id = uuid.uuid4().hex[:12]
+        op_key = (str(intent), json.dumps(params, sort_keys=True, ensure_ascii=False))
+        with _ACTIVE_OPS_LOCK:
+            if op_key in _ACTIVE_OPS:
+                _set_last_meta("in_progress", op_id)
+                busy_msg = (
+                    "This command is already running; please wait."
+                    if lang == "en"
+                    else "هذا الأمر قيد التنفيذ بالفعل؛ انتظر قليلاً."
+                )
+                return {"success": False, "message": busy_msg}
+            _ACTIVE_OPS.add(op_key)
+
+        timed_out_flag = False
+        try:
+            def _guarded_run():
+                nonlocal timed_out_flag
+                try:
+                    return handler(params, lang, dry_run)
+                finally:
+                    with _ACTIVE_OPS_LOCK:
+                        _ACTIVE_OPS.discard(op_key)
+
+            success, message = _run_with_timeout(_guarded_run, _MAX_EXECUTION_SECS)
+        except Exception:
+            with _ACTIVE_OPS_LOCK:
+                _ACTIVE_OPS.discard(op_key)
+            raise
+
         if not success and "timed out" in message.lower():
+            _set_last_meta("timeout", op_id)
             return {"success": False, "message": timeout_msg}
 
+        _set_last_meta("success" if success else "failed", op_id)
         return {"success": bool(success), "message": message}
 
     except Exception as exc:

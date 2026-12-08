@@ -17,6 +17,15 @@ def get_last_tts_error() -> str | None:
     """Return the last TTS failure message (if any), keeping command execution status separate."""
     return _last_tts_error
 
+
+def get_tts_status() -> dict:
+    """Return TTS generation/playback lifecycle state."""
+    try:
+        from . import dave_voice
+        return dave_voice.get_tts_status()
+    except Exception:
+        return {"state": "unknown", "gen": 0, "error": None}
+
 def _background_warmup():
     """Load English & Arabic Piper models in-memory and warm up top essential replies."""
     try:
@@ -45,7 +54,7 @@ except Exception:
 
 # What Dave said lately. The microphone hears the speakers, so without this his own "Yes?" /
 # "I did not understand" came back as if the user had said it (seen in a real session log).
-_RECENT = collections.deque(maxlen=8)          # (normalized words, time.monotonic())
+_RECENT = collections.deque(maxlen=16)         # (normalized words, time.monotonic())
 _WORD = re.compile(r"[^\W_]+", re.UNICODE)
 
 
@@ -176,17 +185,23 @@ def _norm_words(text):
     return _WORD.findall(t)
 
 
-def wait_until_silent(timeout: float = 8.0, tail: float = 0.12) -> None:
+def wait_until_silent(timeout: float = 8.0, tail: float | None = None) -> None:
     """Block until Dave has finished speaking (+ `tail` s for the room echo to die), so the
     microphone never records his own voice. Never raises, never waits more than `timeout`."""
     try:
+        if tail is None:
+            try:
+                tail = max(0.0, min(2.0, float(os.environ.get("SOUNDOS_ECHO_TAIL", "0.35"))))
+            except (TypeError, ValueError):
+                tail = 0.35
         from . import dave_voice
         if not dave_voice.is_speaking():
             return
         t0 = time.monotonic()
         while dave_voice.is_speaking() and time.monotonic() - t0 < timeout:
             time.sleep(0.05)
-        time.sleep(tail)
+        if tail > 0:
+            time.sleep(tail)
     except Exception:
         pass
 
@@ -288,6 +303,7 @@ def stop() -> None:
 
 __all__ = [
     "get_last_tts_error",
+    "get_tts_status",
     "notify",
     "speak",
     "play_wake_ack",

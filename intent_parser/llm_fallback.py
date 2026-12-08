@@ -539,7 +539,7 @@ def warm_up(wait=False):
 
 
 _CACHE: "OrderedDict[tuple, tuple]" = OrderedDict()
-_CACHE_MAX = 128
+_CACHE_MAX = 512
 
 
 def _cache_get(key):

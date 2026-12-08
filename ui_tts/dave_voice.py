@@ -76,6 +76,21 @@ _worker = None
 _pending = 0           # utterances waiting or playing
 _gen = 0               # bumps on stop_speaking(): anything older gets dropped
 _current_audio = None  # active _Audio instance for clean shutdown
+_tts_status = {"state": "idle", "gen": 0, "error": None}
+
+
+def _set_tts_status(state: str, gen: int | None = None, error: str | None = None) -> None:
+    with _lock:
+        _tts_status["state"] = state
+        if gen is not None:
+            _tts_status["gen"] = gen
+        _tts_status["error"] = error
+
+
+def get_tts_status() -> dict:
+    """Return current TTS generation/playback lifecycle state (F-14)."""
+    with _lock:
+        return dict(_tts_status)
 _listeners = []        # extra functions that want the mouth level, e.g. a demo
 _warned = set()
 _warm_lock = threading.Lock()   # warm-up phrases are made one at a time
@@ -84,7 +99,10 @@ _last_level = [-1.0, 0.0]     # last mouth level sent, and when
 # =====================================================================
 #  In-memory TTS waveform cache (bypasses disk I/O for frequent phrases)
 # =====================================================================
-_MAX_IN_MEMORY_CACHE = 64          # max cached waveforms (LRU)
+try:
+    _MAX_IN_MEMORY_CACHE = max(64, int(os.environ.get("SOUNDOS_TTS_CACHE_MAX", "256") or "256"))
+except (TypeError, ValueError):
+    _MAX_IN_MEMORY_CACHE = 256         # max cached waveforms (LRU)
 _IN_MEMORY_AUDIO_CACHE = OrderedDict()   # key -> (samples, rate)
 _IN_MEMORY_CACHE_LOCK = threading.Lock()
 
@@ -323,8 +341,14 @@ def _render_silma(text, lang, gen):
     (his speakers need it to wake up before the voice starts).
     """
     settings = dict(tag=SILMA_CACHE_TAG, lead=_settings(lang)["lead"], loud=SILMA_MATCH_LOUDNESS)
+    if gen is not None and gen != _gen:
+        _set_tts_status("cancelled", gen)
+        return None
     path = _cache_path(text, "silma", settings)
     with _key_lock(path):
+        if gen is not None and gen != _gen:
+            _set_tts_status("cancelled", gen)
+            return None
         if os.path.isfile(path):
             x, rate = _read_wav(path)
             return path, x.astype(np.int16), rate
@@ -334,7 +358,16 @@ def _render_silma(text, lang, gen):
         req = client.synthesize(text)
         while not req.done.wait(0.1):
             if gen is not None and gen != _gen:
-                return None                    # stop_speaking(): stop waiting (SILMA still finishes that one sentence)
+                if hasattr(req, "cancel"):
+                    try:
+                        req.cancel()
+                    except Exception:
+                        pass
+                _set_tts_status("cancelled", gen)
+                return None
+        if gen is not None and gen != _gen:
+            _set_tts_status("cancelled", gen)
+            return None
         if not req.ok:
             _warn("silma-fail-" + str(req.error)[:40], f"SILMA could not speak ({req.error}).")
             return None
@@ -557,7 +590,9 @@ def _play(samples_path, samples, rate, gen, text=""):
     env = mouth_envelope(samples, rate)
     audio = _Audio(samples_path, seconds)
     if not audio.alive():
+        _set_tts_status("playback_failed", gen, "Audio player failed to start")
         return
+    _set_tts_status("playback_started", gen)
     with _lock:
         _current_audio = audio
     _bubble(text, seconds + 0.3)
@@ -573,6 +608,9 @@ def _play(samples_path, samples, rate, gen, text=""):
                 _current_audio = None
         if gen != _gen:
             audio.stop()                                 # interrupted by stop_speaking()
+            _set_tts_status("cancelled", gen)
+        else:
+            _set_tts_status("playback_completed", gen)
         _mouth(0.0)
 
 
@@ -616,8 +654,15 @@ def _run_worker():
         text, lang, gen, deadline = _q.get()
         try:
             if gen == _gen:
+                _set_tts_status("generation_started", gen)
                 t_start = time.perf_counter()
                 made = render(text, lang, gen)
+                if gen != _gen:
+                    _set_tts_status("cancelled", gen)
+                elif made is None:
+                    _set_tts_status("generation_failed", gen, "No rendered audio")
+                else:
+                    _set_tts_status("generation_completed", gen)
                 if os.environ.get("DAVE_DEBUG"):
                     print(f"[voice] {lang}: made in {time.perf_counter() - t_start:.1f} s: {text[:40]!r}", flush=True)
                 if deadline is not None and time.perf_counter() > deadline:
@@ -634,6 +679,7 @@ def _run_worker():
             hint = "  Is piper-tts installed?  python -m pip install piper-tts" if (
                 isinstance(e, (ImportError, ModuleNotFoundError)) or "piper" in str(e).lower()
             ) else ""
+            _set_tts_status("generation_failed", gen, f"{type(e).__name__}: {e}")
             _warn("fail", f"Could not speak ({type(e).__name__}: {e}).{hint}")
         finally:
             with _lock:
