@@ -238,6 +238,22 @@ def _validate_ex(data):
             return "invalid", None
         if v is None:
             continue
+        if k in ("level", "seconds"):
+            if isinstance(v, bool):
+                return "invalid", None
+            try:
+                fval = float(v) if not isinstance(v, str) else float(v.strip())
+                if not math.isfinite(fval):
+                    return "invalid", None
+                num = int(round(fval))
+            except (TypeError, ValueError, OverflowError):
+                return "invalid", None
+            if k == "level" and not (0 <= num <= 100):
+                return "invalid", None
+            if k == "seconds" and not (1 <= num <= 86400):
+                return "invalid", None
+            params[k] = num
+            continue
         if not isinstance(v, str) or len(v) > 100:
             return "invalid", None
         s = v.strip()
@@ -251,6 +267,10 @@ def _validate_ex(data):
     if intent == "open_app" and not params.get("app"):
         return "invalid", None
     if intent == "web_search" and not params.get("query"):
+        return "invalid", None
+    if intent in ("set_volume", "set_brightness") and "level" not in params:
+        return "invalid", None
+    if intent == "set_timer" and "seconds" not in params:
         return "invalid", None
 
     if "app" in params:
