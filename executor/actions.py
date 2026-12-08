@@ -877,7 +877,7 @@ def system_shutdown(dry_run: bool = False) -> Tuple[bool, str]:
 
 
 # ---------------------------------------------------------
-# Jarvis OS Group 1 & 2 Actions: Power/Session & Device Info
+# Dave OS Group 1 & 2 Actions: Power/Session & Device Info
 # ---------------------------------------------------------
 def system_restart(dry_run: bool = False) -> Tuple[bool, str]:
     """Safely restart the system via systemctl."""
@@ -1078,7 +1078,7 @@ def control_bluetooth(state: str = "status", lang: str = "en", dry_run: bool = F
 
 
 # ---------------------------------------------------------
-# Jarvis OS Group 3 & 4 Actions: Media, Windows, Desktop Discovery, Notes/Timer/Trash/Find
+# Dave OS Group 3 & 4 Actions: Media, Windows, Desktop Discovery, Notes/Timer/Trash/Find
 # ---------------------------------------------------------
 _DESKTOP_CACHE: Optional[Dict[str, Dict[str, Any]]] = None
 _DESKTOP_CACHE_LOCK = threading.Lock()
