@@ -645,8 +645,8 @@ def r_logout(t):
 
 _INFO_QUESTION = re.compile(
     r"^\s*(?:what|how|why|when|where|which|who|explain|tell me about)\b|"
-    r"^\s*(?:ايه|ما\s+هو|ما\s+هي|ليه|ازاي|كيف|يعني\s+ايه)\b|"
-    r"\b(?:what\s+is|how\s+to|how\s+do|why\s+does|ايه\s+هو|ما\s+هو|يعني\s+ايه)\b"
+    r"^\s*(?:ايه|ما\s+هو|ما\s+هي|ما\s+معني|ليه|ازاي|كيف|اشرح|وضح|يعني\s+ايه)\b|"
+    r"\b(?:what\s+is|what\s+are|what\s+does|how\s+to|how\s+do|why\s+does|explain|ايه\s+هو|ما\s+هو|ما\s+معني|يعني\s+ايه|اشرح)\b"
 )
 
 
@@ -1038,6 +1038,12 @@ def parse(text, lang=None, allow_llm=True):
     if NEGATED.search(N(raw)):
         return _out("unknown", {}, lang, raw)
     t = _prepare(raw)
+    if _INFO_QUESTION.search(t):
+        for q_rule in (r_web_search, r_get_time, r_get_battery, r_system_status):
+            hit = q_rule(t)
+            if hit:
+                return _out(hit[0], hit[1], lang, raw)
+        return _out("unknown", {}, lang, raw)
     for rule in RULES:
         hit = rule(t)
         if hit:
