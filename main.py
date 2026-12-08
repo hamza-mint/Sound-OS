@@ -102,6 +102,19 @@ _CREATE_NAME_PREFIX = re.compile(
 )
 
 
+def _call_with_timeout(ask_fn, timeout: float = 5.0):
+    """Call `ask_fn(timeout=timeout)` when it accepts `timeout`, else `ask_fn()`."""
+    try:
+        import inspect
+        sig = inspect.signature(ask_fn)
+        accepts_timeout = "timeout" in sig.parameters or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+        )
+    except (TypeError, ValueError):
+        accepts_timeout = False
+    return ask_fn(timeout=timeout) if accepts_timeout else ask_fn()
+
+
 def _prompt_create_filename(parsed, text, ask_yes_no):
     """If create_file has no custom filename yet, ask the user what to name it.
     Returns (parsed, cancelled_result).
@@ -122,7 +135,8 @@ def _prompt_create_filename(parsed, text, ask_yes_no):
     except Exception:
         pass
     speak(prompt, lang)
-    resp = ask_yes_no()
+    wait_until_silent()
+    resp = _call_with_timeout(ask_yes_no, timeout=8.0)
     resp_text = (resp if isinstance(resp, str) else (resp or {}).get("text", "")).strip()
     if not resp_text:
         return parsed, None
@@ -194,15 +208,7 @@ def _execute_single(text, ask_yes_no, lang_hint=None, confidence=None, parsed=No
         global _last_stt_seconds
         _last_stt_seconds = 0.0
         t_confirm = time.monotonic()
-        try:
-            import inspect
-            sig = inspect.signature(ask_yes_no)
-            accepts_timeout = "timeout" in sig.parameters or any(
-                p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
-            )
-        except (TypeError, ValueError):
-            accepts_timeout = False
-        resp = ask_yes_no(timeout=confirm_timeout) if accepts_timeout else ask_yes_no()
+        resp = _call_with_timeout(ask_yes_no, timeout=confirm_timeout)
         elapsed_confirm = max(0.0, (time.monotonic() - t_confirm) - _last_stt_seconds)
         if elapsed_confirm > confirm_timeout:
             to_msg = "Confirmation timed out. Cancelled." if lang == "en" else "انتهت مهلة التأكيد. تم الإلغاء."
@@ -236,18 +242,31 @@ def _execute_single(text, ask_yes_no, lang_hint=None, confidence=None, parsed=No
 # Opening an app that we opened a moment ago is almost always that mistake (or a retry of it), so instead of
 # opening a 2nd window we ask once. yes -> close it, no -> open it again as asked, silence -> do nothing.
 # SOUNDOS_REPEAT_CHECK=0 turns it off.
-REPEAT_WINDOW_SEC = int(os.environ.get("SOUNDOS_REPEAT_WINDOW", "15"))
+def _env_int(name: str, default: int, min_val: int = 0, max_val: int = 300) -> int:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        val = int(raw.strip())
+    except (ValueError, TypeError):
+        return default
+    return max(min_val, min(max_val, val))
+
+
+REPEAT_WINDOW_SEC = _env_int("SOUNDOS_REPEAT_WINDOW", 15, min_val=0, max_val=300)
 _RECENT_OPEN = {}                      # app -> time.monotonic() of the last successful open_app
+_RECENT_OPEN_LOCK = threading.Lock()
 
 
 def _remember_result(parsed, ok):
     intent, app = parsed.get("intent"), (parsed.get("params") or {}).get("app")
     if not app:
         return
-    if intent == "open_app" and ok:
-        _RECENT_OPEN[app] = time.monotonic()
-    elif intent == "close_app":
-        _RECENT_OPEN.pop(app, None)
+    with _RECENT_OPEN_LOCK:
+        if intent == "open_app" and ok:
+            _RECENT_OPEN[app] = time.monotonic()
+        elif intent == "close_app":
+            _RECENT_OPEN.pop(app, None)
 
 
 def _check_repeat_open(parsed, ask_yes_no):
@@ -259,15 +278,19 @@ def _check_repeat_open(parsed, ask_yes_no):
     if parsed.get("lang") == "en" or (raw and not _ARABIC.search(raw)):
         return parsed, False
     app = (parsed.get("params") or {}).get("app")
-    last = _RECENT_OPEN.get(app)
-    if not app or last is None or time.monotonic() - last > REPEAT_WINDOW_SEC:
+    if not app:
+        return parsed, False
+    with _RECENT_OPEN_LOCK:
+        last = _RECENT_OPEN.get(app)
+    if last is None or time.monotonic() - last > REPEAT_WINDOW_SEC:
         return parsed, False
     print(f"[Sound OS] ❓ {app} was opened {int(time.monotonic() - last)}s ago: did you mean CLOSE it?")
     answer = _ask_close(app, ask_yes_no)
     if answer is True:
         return dict(parsed, intent="close_app"), False
     if answer is False:
-        _RECENT_OPEN[app] = time.monotonic()
+        with _RECENT_OPEN_LOCK:
+            _RECENT_OPEN[app] = time.monotonic()
         return parsed, False                                      # really wants a second one
     print("[Sound OS] ❓ No clear answer: doing nothing.")
     return parsed, True
@@ -288,7 +311,8 @@ def _ask_close(app, ask_yes_no, lang: str = "en"):
         speak(f"تقصد تقفل {app}؟ أيوه ولا لأ.", "ar")
     else:
         speak(f"Close {app}? Yes or no.", "en")
-    resp = ask_yes_no()
+    wait_until_silent()
+    resp = _call_with_timeout(ask_yes_no, timeout=5.0)
     return parse_yes_no(resp if isinstance(resp, str) else (resp or {}).get("text", ""))
 
 
