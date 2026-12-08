@@ -713,16 +713,22 @@ def execute(command: dict) -> dict:
     - Enforces 1-second execution timeout with user-facing error messages (CONTRACT.md §7).
     """
     t0 = time.monotonic()
+    op_id = uuid.uuid4().hex[:12]
+
+    def _finish(ok: bool, msg: str, status: str) -> dict:
+        _set_last_meta(status, op_id)
+        return {"success": bool(ok), "message": msg}
+
     try:
         if not isinstance(command, dict):
-            return {"success": False, "message": "Invalid command format."}
+            return _finish(False, "Invalid command format.", "failed")
 
         intent = command.get("intent")
         raw_params = command.get("params")
         if raw_params is None:
             params = {}
         elif not isinstance(raw_params, dict):
-            return {"success": False, "message": "Invalid parameters: Expected a dictionary."}
+            return _finish(False, "Invalid parameters: Expected a dictionary.", "failed")
         else:
             params = raw_params
 
@@ -731,12 +737,12 @@ def execute(command: dict) -> dict:
 
         if intent in _blocked_intents() and not dry_run:
             msg = "مش مسموح." if lang == "ar" else "Not allowed."
-            return {"success": False, "message": msg}
+            return _finish(False, msg, "failed")
 
         # Strict per-intent parameter validation (NEW)
         valid, err_msg = _validate_params(intent, params, lang)
         if not valid:
-            return {"success": False, "message": err_msg}
+            return _finish(False, err_msg, "failed")
 
         # Direct approval enforcement for dangerous commands (Slide 7 & 9)
         # Requires a single-use, intent+params-bound approval token from safety.issue_approval_token()
@@ -744,12 +750,12 @@ def execute(command: dict) -> dict:
             from safety import consume_approval_token
             if not consume_approval_token(command.get("approval_token"), intent, params):
                 msg = "Direct approval required for dangerous action." if lang == "en" else "يتطلب هذا الإجراء موافقة صريحة للأمان."
-                return {"success": False, "message": msg}
+                return _finish(False, msg, "failed")
 
         handler = DISPATCH_TABLE.get(intent)
         if not handler:
             msg = f"Unknown or unsupported intent: '{intent}'" if lang == "en" else f"أمر غير مدعوم أو غير معروف: '{intent}'"
-            return {"success": False, "message": msg}
+            return _finish(False, msg, "failed")
 
         # Execute handler with timeout enforcement
         # A timeout only means "no answer in time": the worker thread is NOT cancelled and the action may still
@@ -758,17 +764,15 @@ def execute(command: dict) -> dict:
         timeout_msg_ar = "انتهت مهلة انتظار النتيجة، وقد يكون الأمر لا يزال يعمل (لم يتم إلغاؤه)."
         timeout_msg = timeout_msg_en if lang == "en" else timeout_msg_ar
 
-        op_id = uuid.uuid4().hex[:12]
         op_key = (str(intent), json.dumps(params, sort_keys=True, ensure_ascii=False))
         with _ACTIVE_OPS_LOCK:
             if op_key in _ACTIVE_OPS:
-                _set_last_meta("in_progress", op_id)
                 busy_msg = (
                     "This command is already running; please wait."
                     if lang == "en"
                     else "هذا الأمر قيد التنفيذ بالفعل؛ انتظر قليلاً."
                 )
-                return {"success": False, "message": busy_msg}
+                return _finish(False, busy_msg, "in_progress")
             _ACTIVE_OPS.add(op_key)
 
         timed_out_flag = False
@@ -788,11 +792,9 @@ def execute(command: dict) -> dict:
             raise
 
         if not success and "timed out" in message.lower():
-            _set_last_meta("timeout", op_id)
-            return {"success": False, "message": timeout_msg}
+            return _finish(False, timeout_msg, "timeout")
 
-        _set_last_meta("success" if success else "failed", op_id)
-        return {"success": bool(success), "message": message}
+        return _finish(bool(success), message, "success" if success else "failed")
 
     except Exception as exc:
         # Guarantee: Never crash or raise an unhandled exception
@@ -801,7 +803,7 @@ def execute(command: dict) -> dict:
         if isinstance(command, dict) and command.get("lang"):
             lang = str(command["lang"])
         err_msg = f"Execution error: {exc}" if lang == "en" else f"خطأ في التنفيذ: {exc}"
-        return {"success": False, "message": err_msg}
+        return _finish(False, err_msg, "failed")
     finally:
         elapsed = time.monotonic() - t0
         intent_label = command.get("intent", "?") if isinstance(command, dict) else "?"

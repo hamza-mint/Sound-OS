@@ -229,3 +229,112 @@ def test_audit_024_cooldown_lock_present():
     from safety.safety_layer import SafetyLayer
     sl = SafetyLayer()
     assert hasattr(sl, "_cooldown_lock")
+
+
+# ---- AUDIT-011: Desktop Exec Arguments ----
+def test_audit_011_desktop_exec_preserves_args_and_strips_field_codes(monkeypatch, tmp_path):
+    from executor import actions
+    desk = tmp_path / "myapp.desktop"
+    desk.write_text(
+        "[Desktop Entry]\nType=Application\nName=My App\n"
+        'Exec=env VAR=1 "/usr/bin/myapp" --profile "work space" %U\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(actions, "_DESKTOP_CACHE", None)
+    monkeypatch.setattr(
+        actions, "discover_desktop_apps",
+        actions.discover_desktop_apps.__wrapped__ if hasattr(actions.discover_desktop_apps, "__wrapped__") else actions.discover_desktop_apps,
+    )
+    # Point XDG_DATA_DIRS to tmp_path/share via Path.home()/.local/share/applications
+    app_dir = tmp_path / ".local" / "share" / "applications"
+    app_dir.mkdir(parents=True, exist_ok=True)
+    desk.replace(app_dir / "myapp.desktop")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_DATA_DIRS", str(tmp_path / "empty"))
+    monkeypatch.setattr(actions, "_DESKTOP_CACHE", None)
+
+    cfg = actions.discover_desktop_app("my app")
+    assert cfg is not None
+    assert cfg["cmd"] == ["myapp", "--profile", "work space"]
+
+
+# ---- AUDIT-017: Stale Execution Metadata ----
+def test_audit_017_early_return_clears_stale_metadata(monkeypatch):
+    import executor
+    monkeypatch.setenv("SOUNDOS_DRY_RUN", "0")
+    # Run a failing/succeeding command first to populate metadata
+    executor.execute({"intent": "unknown_xyz", "params": {}, "lang": "en"})
+    meta1 = executor.get_last_result_meta()
+    assert meta1["status"] == "failed" and meta1["operation_id"]
+
+    # Non-dict early return must NOT leave stale status/operation_id
+    res2 = executor.execute("not-a-dict")
+    meta2 = executor.get_last_result_meta()
+    assert res2["success"] is False
+    assert meta2["status"] == "failed"
+    assert meta2["operation_id"] != meta1["operation_id"]
+
+
+# ---- AUDIT-019: Timer Registry Cleanup ----
+def test_audit_019_completed_timer_removed_from_registry(monkeypatch):
+    from executor import actions
+    monkeypatch.setattr(actions, "_ACTIVE_TIMERS", [])
+    ok, _ = actions.start_timer(1, label="quick", lang="en", dry_run=False)
+    assert ok is True
+    assert len(actions._ACTIVE_TIMERS) == 1
+    # Cancel & clean up or wait up to 1.5s for completion
+    t = actions._ACTIVE_TIMERS[0]
+    t.join(timeout=1.8)
+    assert len(actions._ACTIVE_TIMERS) == 0
+
+
+# ---- AUDIT-020: Bounded File Search ----
+def test_audit_020_find_user_files_respects_max_depth(monkeypatch, tmp_path):
+    from executor import actions
+    monkeypatch.setenv("SOUNDOS_FILES_DIR", str(tmp_path))
+    monkeypatch.setattr(actions, "SAFE_FILES_DIR", tmp_path)
+    monkeypatch.setattr(actions.Path, "home", staticmethod(lambda: tmp_path))
+    deep = tmp_path
+    for i in range(8):
+        deep = deep / f"d{i}"
+    deep.mkdir(parents=True, exist_ok=True)
+    (deep / "hidden_deep_target.txt").write_text("x", encoding="utf-8")
+
+    ok, _ = actions.find_user_files("hidden_deep_target", lang="en")
+    assert ok is False
+
+
+# ---- AUDIT-022: Screenshot Fallback ----
+def test_audit_022_screenshot_continues_after_first_tool_failure(monkeypatch, tmp_path):
+    from executor import actions
+    monkeypatch.setattr(actions.Path, "home", staticmethod(lambda: tmp_path))
+    monkeypatch.setattr(actions.shutil, "which", lambda name: f"/usr/bin/{name}")
+    tried = []
+
+    def _fake_run(cmd, timeout_sec=0.9):
+        tried.append(cmd[0])
+        if cmd[0] == "xfce4-screenshooter":
+            return False, "display error"
+        return True, ""
+
+    monkeypatch.setattr(actions, "_run_subcommand", _fake_run)
+    ok, _ = actions.take_screenshot(dry_run=False)
+    assert ok is True
+    assert tried == ["xfce4-screenshooter", "gnome-screenshot"]
+
+
+# ---- AUDIT-023: Unmute Failure ----
+def test_audit_023_adjust_and_set_volume_check_unmute_failure(monkeypatch):
+    from executor import actions
+    monkeypatch.setattr(actions.shutil, "which", lambda name: "/usr/bin/wpctl" if name == "wpctl" else None)
+
+    def _fail_unmute(cmd, timeout_sec=0.85):
+        if "set-mute" in cmd:
+            return False, "mute error"
+        return True, ""
+
+    monkeypatch.setattr(actions, "_run_subcommand", _fail_unmute)
+    ok1, _ = actions.adjust_volume("up")
+    ok2, _ = actions.set_volume_level(50, dry_run=False)
+    assert ok1 is False
+    assert ok2 is False
