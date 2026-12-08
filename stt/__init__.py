@@ -5,19 +5,23 @@ Exposes:
     SpeechToText (Mahmoud's core Whisper class)
 """
 import os
+import threading
 from .stt import SpeechToText, SAMPLE_RATE, PROMPTS
 from .textnorm import normalize
 from .run_live import Endpointer, SR
 
 _model_instance = None
+_model_lock = threading.Lock()
 
 
 def get_model(model_size: str = "tiny", cpu_threads: int = 0) -> SpeechToText:
-    """Singleton getter for the Whisper model (loaded once)."""
+    """Singleton getter for the Whisper model (loaded once, thread-safe)."""
     global _model_instance
     if _model_instance is None:
-        effective_size = os.environ.get("SOUNDOS_STT_MODEL", model_size)
-        _model_instance = SpeechToText(model_size=effective_size, cpu_threads=cpu_threads)
+        with _model_lock:
+            if _model_instance is None:
+                effective_size = os.environ.get("SOUNDOS_STT_MODEL", model_size)
+                _model_instance = SpeechToText(model_size=effective_size, cpu_threads=cpu_threads)
     return _model_instance
 
 
@@ -38,19 +42,11 @@ def _has_prompt_evidence(matched_clauses: list[str], probe_norm: str) -> bool:
 
 
 def _fast_transcribe(model, wav_path: str, language: str, use_prompt: bool = True):
-    """Run a greedy (beam_size=1) recovery decode without breaking test stubs."""
-    prev = getattr(model, "_force_beam_size", None)
+    """Run a greedy (beam_size=1) recovery decode without mutating the shared model instance."""
     try:
-        model._force_beam_size = 1
+        return model.transcribe(wav_path, language=language, use_prompt=use_prompt, beam_size=1)
+    except TypeError:
         return model.transcribe(wav_path, language=language, use_prompt=use_prompt)
-    finally:
-        if prev is None:
-            try:
-                delattr(model, "_force_beam_size")
-            except Exception:
-                pass
-        else:
-            model._force_beam_size = prev
 
 
 def _verify_ar_prompt(model: SpeechToText, wav_path: str, text: str, prompt_clauses: list[str]):
