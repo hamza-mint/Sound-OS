@@ -336,9 +336,13 @@ class SafetyLayer:
             return self._reject({}, "Invalid input: Expected a JSON dictionary.", "block")
 
         intent = str(parsed_command.get("intent", "")).strip()
-        params = parsed_command.get("params", {})
-        if not isinstance(params, dict):
+        raw_params = parsed_command.get("params")
+        if raw_params is None:
             params = {}
+        elif not isinstance(raw_params, dict):
+            return self._reject(parsed_command, "Invalid parameters: Expected a dictionary.", "block")
+        else:
+            params = raw_params
         lang = str(parsed_command.get("lang", "en")).strip()
         raw_text = str(parsed_command.get("raw_text", "")).strip()
         raw_conf = parsed_command.get("confidence")

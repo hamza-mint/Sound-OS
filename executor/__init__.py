@@ -718,9 +718,13 @@ def execute(command: dict) -> dict:
             return {"success": False, "message": "Invalid command format."}
 
         intent = command.get("intent")
-        params = command.get("params") or {}
-        if not isinstance(params, dict):
+        raw_params = command.get("params")
+        if raw_params is None:
             params = {}
+        elif not isinstance(raw_params, dict):
+            return {"success": False, "message": "Invalid parameters: Expected a dictionary."}
+        else:
+            params = raw_params
 
         lang = command.get("lang") or "en"
         dry_run = os.getenv("SOUNDOS_DRY_RUN") == "1"
