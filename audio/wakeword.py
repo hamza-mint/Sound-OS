@@ -268,6 +268,22 @@ def _is_wake_word(text: str) -> bool:
 
 
 DEFAULT_MAX_SECONDS = 2.2
+DEFAULT_WAKE_SILENCE_BLOCKS = 7
+MIN_WAKE_SILENCE_BLOCKS, MAX_WAKE_SILENCE_BLOCKS = 1, 100
+
+
+def get_wake_silence_blocks() -> int:
+    """Read SOUNDOS_WAKE_SILENCE_BLOCKS safely; invalid or <= 0 values fall back to 7, clamped to [1, 100]."""
+    raw = os.environ.get("SOUNDOS_WAKE_SILENCE_BLOCKS")
+    if raw is None or raw.strip() == "":
+        return DEFAULT_WAKE_SILENCE_BLOCKS
+    try:
+        val = int(raw.strip())
+    except (ValueError, TypeError):
+        return DEFAULT_WAKE_SILENCE_BLOCKS
+    if val < MIN_WAKE_SILENCE_BLOCKS:
+        return DEFAULT_WAKE_SILENCE_BLOCKS
+    return min(val, MAX_WAKE_SILENCE_BLOCKS)
 MIN_MAX_SECONDS, MAX_MAX_SECONDS = 0.8, 5.0
 
 
@@ -573,7 +589,7 @@ def _wait_phrase_or_enter() -> bool:
             # Utterance finished on trailing silence (~360 ms, configurable) or max duration (~2.2 s)
             wake_max_sec = get_wake_max_seconds()
             max_frames = int(wake_max_sec * 1000 / BLOCK_MS)
-            wake_silence_blocks = int(os.environ.get("SOUNDOS_WAKE_SILENCE_BLOCKS", "7"))
+            wake_silence_blocks = get_wake_silence_blocks()
             if silent_run >= wake_silence_blocks or len(speech_frames) >= max_frames:
                 # Discard ultra-short click/noise spikes (< 240 ms = 8 blocks)
                 if len(speech_frames) >= 8:
