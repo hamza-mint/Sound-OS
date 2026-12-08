@@ -313,12 +313,12 @@ class SafetyLayer:
 
         # أسبقية لكلمات الرفض والنفي (لو قال: "لأ مش موافق" أو "مش موافق" يرفض فوراً)
         if tokens.intersection(NO_WORDS):
-            return False, f"User explicitly rejected dangerous command '{intent}' (said: '{reply}')."
+            return False, f"User explicitly rejected dangerous command '{intent}'."
 
         if tokens.intersection(YES_WORDS):
             return True, f"User confirmed dangerous command '{intent}' within {elapsed:.1f}s."
 
-        return False, f"Ambiguous confirmation response '{reply}'. Command cancelled for safety."
+        return False, "Ambiguous confirmation response. Command cancelled for safety."
 
     def check(
         self,
@@ -437,7 +437,7 @@ class SafetyLayer:
             "lang": lang,
             "raw_text": raw_text,
         }
-        logger.info(f"APPROVED | intent={intent} | params={params} | text='{raw_text}'")
+        logger.info(f"APPROVED | intent={intent} | param_keys={sorted(params.keys())}")
 
         return {
             "decision": "allow",
