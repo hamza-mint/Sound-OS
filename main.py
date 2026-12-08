@@ -191,7 +191,15 @@ def _execute_single(text, ask_yes_no, lang_hint=None, confidence=None, parsed=No
             confirm_timeout = 5.0
         speak(verdict["message"], tts_lang)        # e.g. "Delete file? Say yes or no."
         t_confirm = time.monotonic()
-        resp = ask_yes_no()
+        try:
+            import inspect
+            sig = inspect.signature(ask_yes_no)
+            accepts_timeout = "timeout" in sig.parameters or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+            )
+        except (TypeError, ValueError):
+            accepts_timeout = False
+        resp = ask_yes_no(timeout=confirm_timeout) if accepts_timeout else ask_yes_no()
         elapsed_confirm = time.monotonic() - t_confirm
         if elapsed_confirm > confirm_timeout:
             to_msg = "Confirmation timed out. Cancelled." if lang == "en" else "انتهت مهلة التأكيد. تم الإلغاء."
@@ -409,12 +417,12 @@ def handle(text, ask_yes_no, lang_hint=None, confidence=None):
     return {"success": all_success, "status": overall_status, "message": combined_msg, "results": results, "exit": should_exit}
 
 
-def listen_utterance(resolve_open_close: bool = True, prompt_user: bool = False):
+def listen_utterance(resolve_open_close: bool = True, prompt_user: bool = False, max_seconds: float = None):
     """Real microphone path: record one utterance and return full STT metadata dict."""
     wait_until_silent()            # never record Dave's own "Yes?" / answer (the mic hears the speakers)
     if prompt_user:
         print("[Sound OS] 🎙 Listening for command... Speak now.", flush=True)
-    wav_path = record_utterance()
+    wav_path = record_utterance(max_seconds=max_seconds) if max_seconds is not None else record_utterance()
     if not wav_path:
         return {"text": "", "lang": "en", "confidence": 0.0}
     print("[Sound OS] 👂 Heard you, thinking...", flush=True)
@@ -449,10 +457,26 @@ def listen_utterance(resolve_open_close: bool = True, prompt_user: bool = False)
                 pass
 
 
-def listen_text():
+def listen_text(timeout: float = None):
     """Legacy helper returning just the text (skips open/close re-prompting to avoid recursion)."""
-    res = listen_utterance(resolve_open_close=False)
+    res = listen_utterance(resolve_open_close=False, max_seconds=timeout)
     return res.get("text", "")
+
+
+def _cli_ask_yes_no(timeout: float = None) -> str:
+    """Read CLI confirmation with optional deadline so --text/--wav does not block past confirm_timeout."""
+    if timeout is None:
+        return input("yes/no> ")
+    try:
+        import select
+        print("yes/no> ", end="", flush=True)
+        ready, _, _ = select.select([sys.stdin], [], [], max(0.05, float(timeout)))
+        if not ready:
+            print("", flush=True)
+            return ""
+        return sys.stdin.readline().rstrip("\r\n")
+    except (OSError, ValueError, io.UnsupportedOperation if hasattr(__import__("io"), "UnsupportedOperation") else Exception):
+        return input("yes/no> ")
 
 
 if __name__ == "__main__":
@@ -478,14 +502,14 @@ if __name__ == "__main__":
             pass
     if args.text:
         on_wake()
-        handle(args.text, ask_yes_no=lambda: input("yes/no> "))
+        handle(args.text, ask_yes_no=_cli_ask_yes_no)
         wait_until_silent(timeout=4.0)
         stop()
     elif args.wav:
         on_wake()
         stt_res = transcribe(args.wav)
         print(f"[STT Recognized]: text={stt_res['text']!r} lang={stt_res['lang']} (confidence={'n/a' if stt_res.get('confidence') is None else format(stt_res['confidence'], '.2f')})")
-        handle(stt_res["text"], ask_yes_no=lambda: input("yes/no> "), lang_hint=stt_res["lang"], confidence=stt_res.get("confidence"))
+        handle(stt_res["text"], ask_yes_no=_cli_ask_yes_no, lang_hint=stt_res["lang"], confidence=stt_res.get("confidence"))
         wait_until_silent(timeout=4.0)
         stop()
     else:
