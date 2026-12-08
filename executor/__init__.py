@@ -668,11 +668,18 @@ def _set_last_meta(status: str, operation_id: str) -> None:
         _LAST_RESULT_META["operation_id"] = operation_id
 
 
-def _run_with_timeout(func: Callable, timeout_sec: float, *args, **kwargs) -> Tuple[bool, str]:
+def _run_with_timeout(
+    func: Callable,
+    timeout_sec: float,
+    *args,
+    cancel_event: threading.Event | None = None,
+    **kwargs,
+) -> Tuple[bool, str]:
     """
     Run a function with a hard timeout using threading.
     Returns (success, result_or_error_message).
     Handler functions return (bool, str) tuples.
+    Sets `cancel_event` (when provided) if the deadline expires while the worker is still alive.
     """
     result_queue = queue.Queue()
 
@@ -689,6 +696,8 @@ def _run_with_timeout(func: Callable, timeout_sec: float, *args, **kwargs) -> Tu
     thread.join(timeout=timeout_sec)
 
     if thread.is_alive():
+        if cancel_event is not None:
+            cancel_event.set()
         # Timeout exceeded
         return False, "Command execution timed out."  # Will be localized by caller
 
@@ -775,17 +784,27 @@ def execute(command: dict) -> dict:
                 return _finish(False, busy_msg, "in_progress")
             _ACTIVE_OPS.add(op_key)
 
-        timed_out_flag = False
+        cancel_event = threading.Event()
         try:
+            import inspect
+            try:
+                sig = inspect.signature(handler)
+                accepts_cancel = "cancel_event" in sig.parameters or any(
+                    p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+                )
+            except (TypeError, ValueError):
+                accepts_cancel = False
+
             def _guarded_run():
-                nonlocal timed_out_flag
                 try:
+                    if accepts_cancel:
+                        return handler(params, lang, dry_run, cancel_event=cancel_event)
                     return handler(params, lang, dry_run)
                 finally:
                     with _ACTIVE_OPS_LOCK:
                         _ACTIVE_OPS.discard(op_key)
 
-            success, message = _run_with_timeout(_guarded_run, _MAX_EXECUTION_SECS)
+            success, message = _run_with_timeout(_guarded_run, _MAX_EXECUTION_SECS, cancel_event=cancel_event)
         except Exception:
             with _ACTIVE_OPS_LOCK:
                 _ACTIVE_OPS.discard(op_key)
