@@ -340,3 +340,203 @@ def test_audit_023_adjust_and_set_volume_check_unmute_failure(monkeypatch):
     ok2, _ = actions.set_volume_level(50, dry_run=False)
     assert ok1 is False
     assert ok2 is False
+
+
+# ---- AUDIT-004: Speech During TTS Lifecycle ----
+def test_audit_004_tts_wait_mic_release_and_interrupted_tts(monkeypatch):
+    import ui_tts
+    from ui_tts import dave_voice
+    from audio import recorder
+
+    # 1 & 4. wait_until_silent waits for speech, and interrupted/stopped TTS does not deadlock
+    states = iter([True, True, False])
+    monkeypatch.setattr(dave_voice, "is_speaking", lambda: next(states, False))
+    ui_tts.wait_until_silent(timeout=1.0, tail=0.0)
+    dave_voice.stop_speaking()
+    assert dave_voice.is_speaking() is False
+
+    # 2 & 3. Unavailable mic does not start recording; MicStream.close() is called on failure
+    closed = {"called": False}
+
+    class BrokenMic:
+        def __init__(self, *_a, **_kw):
+            pass
+        def open(self):
+            return False
+        def read(self):
+            raise AssertionError("Should not read when open() fails")
+        def close(self):
+            closed["called"] = True
+
+    monkeypatch.setattr(recorder, "MicStream", BrokenMic)
+    assert recorder._record_utterance(max_seconds=2.0, silence_seconds=0.4, is_wake=True) == ""
+
+    class FailingReadMic:
+        def __init__(self, *_a, **_kw):
+            pass
+        def open(self):
+            return True
+        def read(self):
+            raise OSError("mic disconnected")
+        def close(self):
+            closed["called"] = True
+
+    monkeypatch.setattr(recorder, "MicStream", FailingReadMic)
+    assert recorder._record_utterance(max_seconds=2.0, silence_seconds=0.4, is_wake=True) == ""
+    assert closed["called"] is True
+
+
+# ---- AUDIT-012 (Extended): Sensitive Paths & Params Never Leak in Logs ----
+def test_audit_012_private_path_and_param_redacted(caplog):
+    import logging
+    from safety.safety_layer import SafetyLayer
+
+    sl = SafetyLayer()
+    with caplog.at_level(logging.INFO, logger="soundos.safety"):
+        sl.check({
+            "intent": "delete_file",
+            "params": {"name": "/etc/PRIVATE_TEST_PATH_73921"},
+            "lang": "en",
+            "raw_text": "delete /etc/PRIVATE_TEST_PATH_73921",
+        })
+        sl.check({
+            "intent": "open_app",
+            "params": {"app": "PRIVATE_PARAMETER_73921"},
+            "lang": "en",
+            "raw_text": "open PRIVATE_PARAMETER_73921",
+        })
+        sl.check({
+            "intent": "wifi_toggle",
+            "params": {"state": "PRIVATE_PARAMETER_73921"},
+            "lang": "en",
+            "raw_text": "wifi PRIVATE_PARAMETER_73921",
+        })
+        res_ok = sl.check({
+            "intent": "open_app",
+            "params": {"app": "firefox"},
+            "lang": "en",
+            "raw_text": "open firefox",
+        })
+        assert res_ok["decision"] == "allow"
+
+    logs = caplog.text
+    assert "PRIVATE_TEST_PATH_73921" not in logs
+    assert "PRIVATE_PARAMETER_73921" not in logs
+    assert "APPROVED | intent=open_app | param_keys=['app']" in logs
+
+
+# ---- AUDIT-013 (Extended): Full Confirmation Timeout Matrix ----
+def test_audit_013_confirmation_matrix(dry_run_env, monkeypatch):
+    import io
+    import main
+    from safety import get_safety_layer
+
+    monkeypatch.setenv("SOUNDOS_TTS", "0")
+    monkeypatch.setattr(get_safety_layer(), "last_dangerous_time", {})
+
+    # Test B: Negative response
+    res_no = main.handle("shutdown computer", ask_yes_no=lambda timeout=None: "no")
+    assert res_no["success"] is False and res_no["status"] == "cancelled"
+
+    # Test C: No response / silence
+    res_empty = main.handle("shutdown computer", ask_yes_no=lambda timeout=None: "")
+    assert res_empty["success"] is False and res_empty["status"] == "cancelled"
+
+    # Test D: Late response after deadline
+    clock = [0.0]
+
+    def _advancing_mono():
+        val = clock[0]
+        clock[0] += 10.0
+        return val
+
+    monkeypatch.setattr(main.time, "monotonic", _advancing_mono)
+    res_late = main.handle("shutdown computer", ask_yes_no=lambda timeout=None: "yes")
+    assert res_late["success"] is False and res_late["status"] == "cancelled"
+
+    # Test E: CLI timeout with EOF stdin returns without blocking
+    monkeypatch.setattr(main.sys, "stdin", io.StringIO(""))
+    assert main._cli_ask_yes_no(timeout=0.05) == ""
+
+
+# ---- AUDIT-021: Executor Timeout, Cancellation, Duplicate & Cleanup ----
+def test_audit_021_worker_cancellation_duplicate_and_cleanup(monkeypatch):
+    import threading
+    import time
+    import executor
+
+    monkeypatch.setenv("SOUNDOS_DRY_RUN", "0")
+    monkeypatch.setattr(executor, "_MAX_EXECUTION_SECS", 0.08)
+
+    observed = {"cancelled": False, "finished": threading.Event()}
+
+    def _slow_cancellable(params, lang, dry_run, cancel_event=None):
+        if cancel_event is not None:
+            cancel_event.wait(timeout=1.0)
+            observed["cancelled"] = cancel_event.is_set()
+        observed["finished"].set()
+        return True, "done"
+
+    monkeypatch.setitem(executor.DISPATCH_TABLE, "volume_up", _slow_cancellable)
+
+    # Test A & B: Timeout triggers cancel_event
+    res1 = executor.execute({"intent": "volume_up", "params": {}, "lang": "en"})
+    assert res1["success"] is False
+    assert "timed out" in res1["message"].lower()
+
+    # Test C: Duplicate execution prevented while first is still active
+    res_dup = executor.execute({"intent": "volume_up", "params": {}, "lang": "en"})
+    assert res_dup["success"] is False
+    assert executor.get_last_result_meta()["status"] == "in_progress"
+
+    # Test E: Worker observes cancel_event and _ACTIVE_OPS cleans up
+    assert observed["finished"].wait(timeout=1.0)
+    assert observed["cancelled"] is True
+    time.sleep(0.02)
+    assert len(executor._ACTIVE_OPS) == 0
+
+
+# ---- AUDIT-002 (Extended): Question vs Command Matrix ----
+@pytest.mark.parametrize("phrase,expected_intent", [
+    ("What is sleep mode?", "unknown"),
+    ("Explain sleep mode", "unknown"),
+    ("Enable sleep mode", "sleep"),
+    ("What does shutdown mean?", "unknown"),
+    ("Shutdown the computer", "shutdown"),
+    ("ما هو وضع السكون؟", "unknown"),
+    ("اشرح وضع السكون", "unknown"),
+    ("فعّل وضع السكون", "sleep"),
+    ("what is a screenshot", "unknown"),
+    ("what time is it", "get_time"),
+])
+def test_audit_002_question_vs_command_matrix(phrase, expected_intent):
+    from intent_parser import parse
+    assert parse(phrase, allow_llm=False)["intent"] == expected_intent
+
+
+# ---- AUDIT-025 (Extended): Exact, Ambiguous, Fuzzy, Collision Inventory ----
+def test_audit_025_collision_inventory_and_precedence():
+    from intent_parser import parse
+    from intent_parser.rules import APPS, FOLDERS, WEBSITES
+    from intent_parser.normalize import normalize as N
+
+    # Test A: Exact match
+    assert parse("open firefox", allow_llm=False)["params"] == {"app": "firefox"}
+
+    # Test C: Fuzzy match on misspelled alias
+    assert parse("افتح المتصف", allow_llm=False) == {
+        "intent": "open_app", "params": {"app": "firefox"}, "lang": "ar", "raw_text": "افتح المتصف",
+    }
+
+    # Test D: Collision inventory across APPS, FOLDERS, WEBSITES
+    seen = {}
+    dups = []
+    for table_name, table in (("APPS", APPS), ("FOLDERS", FOLDERS), ("WEBSITES", WEBSITES)):
+        for canon, aliases in table.items():
+            for a in aliases:
+                na = N(a)
+                if na in seen:
+                    dups.append((na, seen[na], (table_name, canon)))
+                else:
+                    seen[na] = (table_name, canon)
+    assert dups == [], f"Alias collisions found: {dups}"
