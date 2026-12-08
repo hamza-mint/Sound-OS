@@ -3,6 +3,7 @@ import logging
 import logging.handlers
 import math
 import os
+import threading
 import time
 from typing import Dict, Any, Callable, Optional
 
@@ -90,12 +91,14 @@ class SafetyLayer:
         self.safe_directories = [os.path.realpath(os.path.expanduser(d)) for d in raw_dirs]
 
         # قاموس لحفظ وقت آخر تنفيذ لكل أمر خطير لتطبيق الـ Cooldown
+        self._cooldown_lock = threading.Lock()
         self.last_dangerous_time: Dict[str, float] = {}
 
     def notify_confirmed(self, intent: str) -> None:
         """Record dangerous command confirmation timestamp to enforce cooldown."""
         if intent in self.dangerous_intents:
-            self.last_dangerous_time[intent] = time.monotonic()
+            with self._cooldown_lock:
+                self.last_dangerous_time[intent] = time.monotonic()
             logger.info(f"COOLDOWN_ACTIVATED | intent={intent} | duration={self.cooldown_seconds}s")
 
     @staticmethod
@@ -386,49 +389,50 @@ class SafetyLayer:
 
         # الفلتر 5 و 6: إجراءات الأوامر الخطيرة (shutdown, delete_file)
         if intent in self.dangerous_intents:
-            now = time.monotonic()
-            last_exec = self.last_dangerous_time.get(intent)
+            with self._cooldown_lock:
+                now = time.monotonic()
+                last_exec = self.last_dangerous_time.get(intent)
 
-            # الفلتر 5: فحص الـ Cooldown
-            if last_exec is not None and (now - last_exec) < self.cooldown_seconds:
-                wait_left = int(self.cooldown_seconds - (now - last_exec))
-                msg = f"Cooldown active for dangerous intent '{intent}'. Try again in {wait_left}s."
-                return self._reject(parsed_command, msg, "block")
+                # الفلتر 5: فحص الـ Cooldown
+                if last_exec is not None and (now - last_exec) < self.cooldown_seconds:
+                    wait_left = int(self.cooldown_seconds - (now - last_exec))
+                    msg = f"Cooldown active for dangerous intent '{intent}'. Try again in {wait_left}s."
+                    return self._reject(parsed_command, msg, "block")
 
-            # الفلتر 6: التحقق من التأكيد
-            # أ) لو تم تمرير listen_yes_no_fn -> تأكيد تفاعلي فوري
-            if listen_yes_no_fn is not None:
-                confirmed, confirm_msg = self._ask_confirmation(
-                    intent=intent,
-                    lang=lang,
-                    speak_fn=speak_fn,
-                    update_state_fn=update_state_fn,
-                    listen_yes_no_fn=listen_yes_no_fn,
-                )
-                if not confirmed:
-                    return self._reject(parsed_command, confirm_msg, "block")
+                # الفلتر 6: التحقق من التأكيد
+                # أ) لو تم تمرير listen_yes_no_fn -> تأكيد تفاعلي فوري
+                if listen_yes_no_fn is not None:
+                    confirmed, confirm_msg = self._ask_confirmation(
+                        intent=intent,
+                        lang=lang,
+                        speak_fn=speak_fn,
+                        update_state_fn=update_state_fn,
+                        listen_yes_no_fn=listen_yes_no_fn,
+                    )
+                    if not confirmed:
+                        return self._reject(parsed_command, confirm_msg, "block")
 
-                self.last_dangerous_time[intent] = time.monotonic()
-            else:
-                # ب) معيار CONTRACT.md: إرجاع decision="confirm" لـ main.py ليسأل المستخدم
-                if intent == "shutdown":
-                    confirm_prompt = "Shut down computer? Yes or no." if lang == "en" else "هل تريد إيقاف تشغيل الكمبيوتر؟"
-                elif intent == "restart":
-                    confirm_prompt = "Restart computer? Yes or no." if lang == "en" else "هل تريد إعادة تشغيل الكمبيوتر؟"
-                elif intent == "logout":
-                    confirm_prompt = "Log out of your session? Yes or no." if lang == "en" else "هل تريد تسجيل الخروج من الجلسة؟"
-                elif intent == "empty_trash":
-                    confirm_prompt = "Empty the trash permanently? Yes or no." if lang == "en" else "هل تريد تفريغ سلة المهملات نهائياً؟"
+                    self.last_dangerous_time[intent] = time.monotonic()
                 else:
-                    confirm_prompt = "Are you sure?" if lang == "en" else "متأكد؟"
-                logger.info(f"CONFIRM_REQUIRED | intent={intent} | prompt='{confirm_prompt}'")
-                return {
-                    "decision": "confirm",
-                    "message": confirm_prompt,
-                    "approved": False,
-                    "reason": "Requires confirmation for dangerous command.",
-                    "command": parsed_command,
-                }
+                    # ب) معيار CONTRACT.md: إرجاع decision="confirm" لـ main.py ليسأل المستخدم
+                    if intent == "shutdown":
+                        confirm_prompt = "Shut down computer? Yes or no." if lang == "en" else "هل تريد إيقاف تشغيل الكمبيوتر؟"
+                    elif intent == "restart":
+                        confirm_prompt = "Restart computer? Yes or no." if lang == "en" else "هل تريد إعادة تشغيل الكمبيوتر؟"
+                    elif intent == "logout":
+                        confirm_prompt = "Log out of your session? Yes or no." if lang == "en" else "هل تريد تسجيل الخروج من الجلسة؟"
+                    elif intent == "empty_trash":
+                        confirm_prompt = "Empty the trash permanently? Yes or no." if lang == "en" else "هل تريد تفريغ سلة المهملات نهائياً؟"
+                    else:
+                        confirm_prompt = "Are you sure?" if lang == "en" else "متأكد؟"
+                    logger.info(f"CONFIRM_REQUIRED | intent={intent} | prompt='{confirm_prompt}'")
+                    return {
+                        "decision": "confirm",
+                        "message": confirm_prompt,
+                        "approved": False,
+                        "reason": "Requires confirmation for dangerous command.",
+                        "command": parsed_command,
+                    }
 
         # اعتماد الأمر وتجهيز الـ JSON النهائي
         approved_payload = {
