@@ -698,16 +698,17 @@ def _wait_energy_or_enter() -> bool:
         mic.close()
 
 
-def _wait_enter_only() -> None:
-    """Last resort when there is no microphone."""
+def _wait_enter_only() -> bool:
+    """Last resort when there is no microphone. Returns True only if Enter was actually pressed."""
     if _stdin_is_tty():
         _log("No microphone available - press Enter to continue...")
         try:
-            sys.stdin.readline()
-            return
+            line = sys.stdin.readline()
+            return bool(line)
         except (OSError, ValueError):
             pass
     time.sleep(1.0)      # no mic and no TTY: avoid a busy loop in callers
+    return False
 
 
 # --------------------------------------------------------------------------- #
@@ -728,8 +729,7 @@ def wait_for_wake_word() -> bool:
                 _log(f"openwakeword loop failed: {exc}")
         if _wait_phrase_or_enter():
             return True
-        _wait_enter_only()
-        return True
+        return bool(_wait_enter_only())
     except Exception as exc:
         _log(f"wait_for_wake_word error: {exc}")
         try:
