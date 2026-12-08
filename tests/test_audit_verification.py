@@ -559,3 +559,123 @@ def test_audit_025_collision_inventory_and_precedence():
                 else:
                     seen[na] = (table_name, canon)
     assert dups == [], f"Alias collisions found: {dups}"
+
+
+def test_audit_004_energy_wake_skips_tts_playback(monkeypatch):
+    from audio import wakeword
+
+    loud = b"\x00\x30" * wakeword.WAKE_BLOCK_SAMPLES
+    reads = iter([loud, loud, loud, None])
+
+    class FakeMic:
+        def __init__(self, *_a, **_kw):
+            pass
+        def open(self):
+            return True
+        def read(self):
+            return next(reads, None)
+        def close(self):
+            pass
+
+    monkeypatch.setattr(wakeword, "MicStream", FakeMic)
+    monkeypatch.setattr(wakeword, "_enter_pressed", lambda: False)
+    monkeypatch.setattr(wakeword, "_tts_is_speaking", lambda: True)
+    monkeypatch.setenv("SOUNDOS_WAKE_ENERGY_RMS", "100")
+    assert wakeword._wait_energy_or_enter() is False
+
+
+def test_audit_006_stt_thread_local_metadata():
+    import threading
+    from stt.stt import SpeechToText
+
+    inst = SpeechToText.__new__(SpeechToText)
+    inst._tls = threading.local()
+    inst.last_confidence = 0.91
+    other = {}
+
+    def _worker():
+        other["initial"] = inst.last_confidence
+        inst.last_confidence = 0.25
+        other["updated"] = inst.last_confidence
+
+    t = threading.Thread(target=_worker)
+    t.start()
+    t.join()
+    assert other == {"initial": None, "updated": 0.25}
+    assert inst.last_confidence == 0.91
+
+
+def test_config_validation_in_safety_and_executor(tmp_path):
+    from safety.safety_layer import SafetyLayer
+    import executor
+
+    bad_cfg = tmp_path / "bad.json"
+    bad_cfg.write_text("[1, 2, 3]", encoding="utf-8")
+    loaded_safety = SafetyLayer._load_config(str(bad_cfg))
+    assert isinstance(loaded_safety, dict) and "allowed_apps" in loaded_safety
+    loaded_apps = executor._load_app_config(bad_cfg)
+    assert loaded_apps == {"apps": {}, "folders": {}}
+
+
+def test_repeat_window_env_validation_and_lock(monkeypatch):
+    import main
+    assert hasattr(main, "_RECENT_OPEN_LOCK")
+    monkeypatch.setenv("SOUNDOS_REPEAT_WINDOW", "not-an-int")
+    assert main._env_int("SOUNDOS_REPEAT_WINDOW", 15, min_val=0, max_val=300) == 15
+    monkeypatch.setenv("SOUNDOS_REPEAT_WINDOW", "-5")
+    assert main._env_int("SOUNDOS_REPEAT_WINDOW", 15, min_val=0, max_val=300) == 0
+
+
+def test_audit_025_ambiguous_fuzzy_rejected():
+    from intent_parser import fuzzy
+    # Near-tied aliases ("appfoo" vs "appfor") must not pick an arbitrary one when margin < SLOT_MARGIN
+    aliases = {"appfoo": "app_a", "appfor": "app_b"}
+    hit = fuzzy._best_alias("appfob", aliases)
+    assert hit is not None and hit[3] < fuzzy.SLOT_MARGIN
+
+
+@pytest.mark.parametrize("phrase,expected_intent", [
+    ("what is restart", "unknown"),
+    ("explain logout", "unknown"),
+    ("how to lock screen", "unknown"),
+    ("what does empty trash mean", "unknown"),
+    ("ما معني حذف ملف", "unknown"),
+    ("how much battery", "get_battery"),
+    ("restart computer", "restart"),
+    ("lock screen", "lock_screen"),
+])
+def test_audit_002_expanded_command_families(phrase, expected_intent):
+    from intent_parser import parse
+    assert parse(phrase, allow_llm=False)["intent"] == expected_intent
+
+
+def test_launch_app_continues_on_fallback_failure_and_bluetooth_rfkill(monkeypatch):
+    from executor import actions
+
+    monkeypatch.setattr(actions.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(actions, "_try_focus_window", lambda *_: False)
+    spawned = []
+
+    def _fake_spawn(cmd):
+        spawned.append(cmd[0])
+        if cmd[0] in ("primary", "fb1"):
+            return False, "launch failed"
+        return True, "Launched fb2."
+
+    monkeypatch.setattr(actions, "_spawn_detached", _fake_spawn)
+    ok, msg = actions.launch_app({"cmd": ["primary"], "fallback_cmds": [["fb1"], ["fb2"]]})
+    assert ok is True and "fb2" in msg
+    assert spawned == ["primary", "fb1", "fb2"]
+
+    bt_calls = []
+
+    def _fake_bt(cmd, timeout_sec=0.85):
+        bt_calls.append(cmd[0])
+        if cmd[0] == "bluetoothctl":
+            return False, "bt error"
+        return True, ""
+
+    monkeypatch.setattr(actions, "_run_subcommand", _fake_bt)
+    ok_bt, _ = actions.control_bluetooth("on", dry_run=False)
+    assert ok_bt is True
+    assert bt_calls == ["bluetoothctl", "rfkill"]
