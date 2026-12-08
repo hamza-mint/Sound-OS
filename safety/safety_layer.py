@@ -206,11 +206,11 @@ class SafetyLayer:
             if not app:
                 return False, f"Missing 'app' parameter for intent '{intent}'."
             if app in self.blocked_apps:
-                return False, f"App '{app}' is blacklisted/not allowed."
+                return False, "App is blacklisted/not allowed."
             if app not in self.allowed_apps:
                 from executor.actions import discover_desktop_app
                 if intent != "open_app" or discover_desktop_app(app) is None:
-                    return False, f"App '{app}' is blacklisted/not allowed."
+                    return False, "App is blacklisted/not allowed."
 
         # 2. فحص المسارات في أوامر الملفات والمجلدات
         elif intent in {"create_file", "delete_file", "open_folder"}:
@@ -226,12 +226,12 @@ class SafetyLayer:
                 return False, f"Missing name/path parameter for intent '{intent}'."
 
             if not self._is_safe_path(raw_path, intent=intent):
-                return False, f"Security violation: Path '{raw_path}' is outside safe directories."
+                return False, "Security violation: Path is outside safe directories."
 
         elif intent in {"wifi_toggle", "bluetooth_toggle"}:
             state = str(params.get("state", "status")).strip().lower()
             if state not in {"on", "off", "status"}:
-                return False, f"Invalid state '{state}' for '{intent}'."
+                return False, f"Invalid state for '{intent}'."
 
         elif intent in {"set_volume", "set_brightness"}:
             try:
@@ -239,7 +239,7 @@ class SafetyLayer:
             except (TypeError, ValueError):
                 return False, f"Missing or invalid 'level' parameter for '{intent}'."
             if lvl < 0 or lvl > 100:
-                return False, f"Level '{lvl}' out of range (0..100)."
+                return False, "Level out of range (0..100)."
 
         elif intent == "media_control":
             if str(params.get("action", "")).strip().lower() not in {"play_pause", "next", "previous", "stop"}:
@@ -453,9 +453,11 @@ class SafetyLayer:
 
     @staticmethod
     def _reject(cmd: Dict[str, Any], reason: str, decision: str = "block") -> Dict[str, Any]:
-        """تسجيل سبب الرفض في سجل الأمان وإرجاع كائن الرفض."""
+        """تسجيل سبب الرفض في سجل الأمان وإرجاع كائن الرفض بدون تسريب بيانات المستخدم."""
+        import re as _re
         intent = cmd.get("intent", "unknown") if isinstance(cmd, dict) else "malformed"
-        logger.warning(f"REJECTED | intent={intent} | reason={reason}")
+        safe_reason = _re.sub(r"'[^']*'|\"[^\"]*\"|/[^\s]+", "<redacted>", str(reason or ""))
+        logger.warning(f"REJECTED | intent={intent} | reason={safe_reason}")
         return {
             "decision": decision,
             "message": reason,
