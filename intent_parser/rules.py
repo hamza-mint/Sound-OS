@@ -380,6 +380,8 @@ def r_create_file(t):
 
 
 def r_open_folder(t):
+    if has(_TELEGRAM_DESKTOP, t):
+        return None
     if not has(OPEN_NAV, t):
         # a folder name said ALONE ("downloads", "the documents", "المستندات") opens it, like a bare app name does.
         # Exact match only: "play music" must stay play_media, not "open the music folder".
@@ -564,7 +566,7 @@ def _find_website(t):
 
 
 def r_open_website(t):
-    if has(CLOSE, t):
+    if has(CLOSE, t) or has(_TELEGRAM_DESKTOP, t):
         return None
     url = _find_website(t)
     if not url:
