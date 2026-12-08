@@ -1112,6 +1112,7 @@ NO = W("لا", "لاء", "الغي", "الغاء", "بلاش", "مش عايز", 
 
 
 MAX_ANSWER_WORDS = 4      # "yes", "ايوه اكيد", "yes go ahead". A long transcript is noise or leaked prompt, not an answer
+_NEG_CONFIRM = re.compile(r"\b(?:مش|ما)\b|\b(?:not|never|don ?t)\b")
 
 
 def parse_yes_no(text):
@@ -1121,5 +1122,7 @@ def parse_yes_no(text):
     t = N(text if isinstance(text, str) else "")
     if len(t.split()) > MAX_ANSWER_WORDS:
         return None
+    if _NEG_CONFIRM.search(t):
+        return False
     y, n = has(YES, t), has(NO, t)
     return True if y and not n else False if n and not y else None

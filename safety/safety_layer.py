@@ -44,8 +44,8 @@ YES_WORDS = {
     "موافق", "نفذ", "تمام", "yes", "yeah", "yep", "sure", "confirm", "ok"
 }
 NO_WORDS = {
-    "لا", "لأ", "لأه", "الغاء", "إلغاء", "كنسل", "وقف", "بلاش",
-    "no", "nope", "cancel", "stop", "abort"
+    "لا", "لأ", "لأه", "لاء", "مش", "ما", "الغاء", "إلغاء", "كنسل", "وقف", "بلاش",
+    "no", "nope", "not", "never", "don't", "dont", "cancel", "stop", "abort"
 }
 
 CANONICAL_FOLDERS = {
@@ -300,13 +300,15 @@ class SafetyLayer:
             return False, "No confirmation heard within 5 seconds. Command cancelled."
 
         reply = str(user_response).strip().lower()
-        tokens = set(reply.split())
+        import re as _re
+        clean_reply = _re.sub(r"[^\w\s\u0621-\u064A']", " ", reply)
+        tokens = set(clean_reply.split())
 
         # رد طويل = ضوضاء أو نص متسرب من الـ STT وليس جواباً: لا يكفي أبداً للموافقة على أمر خطير
-        if len(reply.split()) > 4:
+        if len(clean_reply.split()) > 4:
             return False, f"Ambiguous confirmation response (too long). Command cancelled for safety."
 
-        # أسبقية لكلمات الرفض (لو قال: "لأ مش موافق" يرفض فوراً)
+        # أسبقية لكلمات الرفض والنفي (لو قال: "لأ مش موافق" أو "مش موافق" يرفض فوراً)
         if tokens.intersection(NO_WORDS):
             return False, f"User explicitly rejected dangerous command '{intent}' (said: '{reply}')."
 
