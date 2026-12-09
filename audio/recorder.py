@@ -726,6 +726,7 @@ def _record_utterance(max_seconds: float, silence_seconds: float, is_wake: bool 
     noise_frames: List[np.ndarray] = []  # For spectral threshold
     threshold = 300.0
     started = False
+    read_failed = False
     loud_run = 0
     silent_run = 0
     stopped_on_silence = False
@@ -739,6 +740,7 @@ def _record_utterance(max_seconds: float, silence_seconds: float, is_wake: bool 
         for i in range(max_blocks):
             block = mic.read()
             if block is None:
+                read_failed = True
                 break
             level = rms(block)
 
@@ -791,8 +793,8 @@ def _record_utterance(max_seconds: float, silence_seconds: float, is_wake: bool 
     finally:
         mic.close()
 
-    if not started:
-        return "" if is_wake else _silent_wav()             # nobody spoke: never feed ambient noise into STT
+    if not started or read_failed:
+        return "" if is_wake else _silent_wav()             # nobody spoke or stream failed: never return partial audio
     elif stopped_on_silence:
         trim = silent_run - TRAILING_KEEP_BLOCKS
         if trim > 0:

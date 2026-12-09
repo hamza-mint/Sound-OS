@@ -156,34 +156,52 @@ def adjust_volume(direction: str) -> Tuple[bool, str]:
     """
     delta = "+5%" if direction == "up" else "-5%"
 
+    last_err = ""
+
     # 1. PipeWire / WirePlumber
     if shutil.which("wpctl"):
+        unmute_ok = True
         if direction == "up":
-            _run_subcommand(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0"])
-        cmd = ["wpctl", "set-volume", "-l", "1.5", "@DEFAULT_AUDIO_SINK@", delta]
-        ok, out = _run_subcommand(cmd)
-        if ok:
-            return True, "Volume adjusted."
+            unmute_ok, unmute_out = _run_subcommand(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0"])
+            if not unmute_ok:
+                last_err = unmute_out
+        if unmute_ok:
+            cmd = ["wpctl", "set-volume", "-l", "1.5", "@DEFAULT_AUDIO_SINK@", delta]
+            ok, out = _run_subcommand(cmd)
+            if ok:
+                return True, "Volume adjusted."
+            last_err = out
 
     # 2. PulseAudio fallback
     if shutil.which("pactl"):
+        unmute_ok = True
         if direction == "up":
-            _run_subcommand(["pactl", "set-sink-mute", "@DEFAULT_SINK@", "0"])
-        cmd = ["pactl", "set-sink-volume", "@DEFAULT_SINK@", delta]
-        ok, out = _run_subcommand(cmd)
-        if ok:
-            return True, "Volume adjusted."
+            unmute_ok, unmute_out = _run_subcommand(["pactl", "set-sink-mute", "@DEFAULT_SINK@", "0"])
+            if not unmute_ok:
+                last_err = unmute_out
+        if unmute_ok:
+            cmd = ["pactl", "set-sink-volume", "@DEFAULT_SINK@", delta]
+            ok, out = _run_subcommand(cmd)
+            if ok:
+                return True, "Volume adjusted."
+            last_err = out
 
     # 3. ALSA amixer fallback
     if shutil.which("amixer"):
+        unmute_ok = True
         if direction == "up":
-            _run_subcommand(["amixer", "sset", "Master", "unmute"])
-        cmd = ["amixer", "sset", "Master", "5%+" if direction == "up" else "5%-"]
-        ok, out = _run_subcommand(cmd)
-        if ok:
-            return True, "Volume adjusted."
-        return False, out
+            unmute_ok, unmute_out = _run_subcommand(["amixer", "sset", "Master", "unmute"])
+            if not unmute_ok:
+                last_err = unmute_out
+        if unmute_ok:
+            cmd = ["amixer", "sset", "Master", "5%+" if direction == "up" else "5%-"]
+            ok, out = _run_subcommand(cmd)
+            if ok:
+                return True, "Volume adjusted."
+            last_err = out
 
+    if last_err:
+        return False, last_err
     return False, "Neither 'wpctl', 'pactl', nor 'amixer' is installed or responding on this system."
 
 
@@ -415,18 +433,29 @@ def launch_app(app_config: Dict[str, Any]) -> Tuple[bool, str]:
 
     # Try primary cmd
     cmd = app_config.get("cmd", [])
+    primary_err = None
     if cmd and shutil.which(cmd[0]):
-        return _spawn_detached(cmd)
+        ok, msg = _spawn_detached(cmd)
+        if ok:
+            return True, msg
+        primary_err = msg
 
     # Try fallback commands across distributions (Fedora, Arch, Debian, etc.)
     fallback_candidates = app_config.get("fallback_cmds", []) + app_config.get("fallbacks", [])
+    last_fb_err = None
     for fb_cmd in fallback_candidates:
         if fb_cmd and isinstance(fb_cmd, list) and shutil.which(fb_cmd[0]):
             ok, msg = _spawn_detached(fb_cmd)
-            if ok and cmd and fb_cmd[0] != cmd[0]:           # never swap programs silently
-                msg = f"{msg} ('{cmd[0]}' is not installed, so '{fb_cmd[0]}' was opened instead.)"
-            return ok, msg
+            if ok:
+                if cmd and fb_cmd[0] != cmd[0]:           # never swap programs silently
+                    msg = f"{msg} ('{cmd[0]}' is not installed, so '{fb_cmd[0]}' was opened instead.)"
+                return True, msg
+            last_fb_err = msg
 
+    if last_fb_err is not None:
+        return False, last_fb_err
+    if primary_err is not None:
+        return False, primary_err
     if cmd:
         return _spawn_detached(cmd)
     return False, "No executable command configured for this application."
@@ -694,8 +723,11 @@ def _load_created() -> set:
     with _CREATED_LOCK:
         try:
             with open(_created_registry_path(), "r", encoding="utf-8") as f:
-                return {str(p) for p in json.load(f)}
-        except (OSError, json.JSONDecodeError):
+                data = json.load(f)
+            if not isinstance(data, list):
+                return set()
+            return {p for p in data if isinstance(p, str) and p}
+        except (OSError, json.JSONDecodeError, TypeError, ValueError):
             return set()
 
 
@@ -959,6 +991,7 @@ def take_screenshot(dry_run: bool = False) -> Tuple[bool, str]:
     if dry_run:
         return True, f"[DRY-RUN] Simulated screenshot saved to {dest}."
     pics_dir.mkdir(parents=True, exist_ok=True)
+    errors = []
     for cmd in (
         ["xfce4-screenshooter", "-f", "-s", str(dest)],
         ["gnome-screenshot", "-f", str(dest)],
@@ -970,7 +1003,9 @@ def take_screenshot(dry_run: bool = False) -> Tuple[bool, str]:
             ok, out = _run_subcommand(cmd, timeout_sec=0.9)
             if ok:
                 return True, f"Screenshot saved to {dest}."
-            return False, f"Screenshot failed: {out}"
+            errors.append(f"{cmd[0]}: {out}")
+    if errors:
+        return False, f"Screenshot failed ({'; '.join(errors)})"
     return False, "No screenshot tool found (install xfce4-screenshooter, gnome-screenshot, grim, or scrot)."
 
 
@@ -1070,6 +1105,7 @@ def control_bluetooth(state: str = "status", lang: str = "en", dry_run: bool = F
     """Control or query Bluetooth via bluetoothctl / rfkill."""
     if dry_run:
         return True, (f"[DRY-RUN] Bluetooth {state}." if lang == "en" else f"[تجربة] البلوتوث: {state}.")
+    bt_err = ""
     if shutil.which("bluetoothctl"):
         if state in ("on", "off"):
             ok, out = _run_subcommand(["bluetoothctl", "power", state])
@@ -1077,19 +1113,22 @@ def control_bluetooth(state: str = "status", lang: str = "en", dry_run: bool = F
                 if lang == "ar":
                     return True, ("تم تشغيل البلوتوث." if state == "on" else "تم إيقاف البلوتوث.")
                 return True, f"Bluetooth turned {state}."
-            return False, out
-        ok, out = _run_subcommand(["bluetoothctl", "show"])
-        if ok:
-            powered = "on" if "Powered: yes" in out else "off"
-            return True, (f"حالة البلوتوث: {powered}." if lang == "ar" else f"Bluetooth is {powered}.")
-        return False, out
+            bt_err = out
+        else:
+            ok, out = _run_subcommand(["bluetoothctl", "show"])
+            if ok:
+                powered = "on" if "Powered: yes" in out else "off"
+                return True, (f"حالة البلوتوث: {powered}." if lang == "ar" else f"Bluetooth is {powered}.")
+            bt_err = out
     if shutil.which("rfkill") and state in ("on", "off"):
         cmd = ["rfkill", "unblock" if state == "on" else "block", "bluetooth"]
         ok, out = _run_subcommand(cmd)
         if ok:
             return True, (("تم تشغيل البلوتوث." if state == "on" else "تم إيقاف البلوتوث.") if lang == "ar" else f"Bluetooth turned {state}.")
         return False, out
-    return False, ("Bluetooth utility is not available." if lang == "en" else "أداة البلوتوث غير متوفرة.")
+    if bt_err:
+        return False, bt_err
+    return False, ("Bluetooth utility is not available." if lang == "en" else "أدوات البلوتوث غير متوفرة.")
 
 
 # ---------------------------------------------------------
@@ -1139,7 +1178,13 @@ def discover_desktop_apps() -> Dict[str, Dict[str, Any]]:
                             exec_line = line.split("=", 1)[1].strip()
                     if no_display or (app_type and app_type != "application") or not exec_line:
                         continue
-                    tokens = exec_line.split()
+                    import shlex
+                    try:
+                        tokens = shlex.split(exec_line)
+                    except ValueError:
+                        tokens = exec_line.split()
+                    if tokens and os.path.basename(tokens[0]) == "env":
+                        tokens.pop(0)
                     while tokens and "=" in tokens[0]:
                         tokens.pop(0)
                     if not tokens:
@@ -1147,8 +1192,17 @@ def discover_desktop_apps() -> Dict[str, Dict[str, Any]]:
                     bin_name = os.path.basename(tokens[0].strip('"').strip("'"))
                     if not _SAFE_EXEC_BIN.fullmatch(bin_name) or bin_name.lower() in _NEVER_LAUNCH_BINS:
                         continue
+                    _field_codes = {"%f", "%F", "%u", "%U", "%d", "%D", "%n", "%N", "%i", "%c", "%k", "%v", "%m"}
+                    args = []
+                    for tok in tokens[1:]:
+                        if tok in _field_codes:
+                            continue
+                        cleaned_tok = tok.replace("%%", "%")
+                        if any(fc in cleaned_tok for fc in _field_codes):
+                            continue
+                        args.append(cleaned_tok)
                     stem = entry.stem.lower()
-                    cfg = {"cmd": [bin_name], "process": bin_name, "aliases": [stem, name] if name else [stem]}
+                    cfg = {"cmd": [bin_name] + args, "process": bin_name, "aliases": [stem, name] if name else [stem]}
                     for key in {stem, name, bin_name.lower()}:
                         if key and key not in found:
                             found[key] = cfg
@@ -1171,20 +1225,32 @@ def set_volume_level(level: int, lang: str = "en", dry_run: bool = False) -> Tup
     pct = max(0, min(100, int(level)))
     if dry_run:
         return True, (f"[DRY-RUN] Volume set to {pct}%." if lang == "en" else f"[تجربة] تم ضبط الصوت على {pct}%.")
+    last_err = ""
     if shutil.which("wpctl"):
-        _run_subcommand(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0"])
-        ok, out = _run_subcommand(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{pct}%"])
-        if ok:
-            return True, (f"Volume set to {pct}%." if lang == "en" else f"تم ضبط الصوت على {pct}%.")
+        unmute_ok, unmute_out = _run_subcommand(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0"])
+        if unmute_ok:
+            ok, out = _run_subcommand(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{pct}%"])
+            if ok:
+                return True, (f"Volume set to {pct}%." if lang == "en" else f"تم ضبط الصوت على {pct}%.")
+            last_err = out
+        else:
+            last_err = unmute_out
     if shutil.which("pactl"):
-        _run_subcommand(["pactl", "set-sink-mute", "@DEFAULT_SINK@", "0"])
-        ok, out = _run_subcommand(["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{pct}%"])
-        if ok:
-            return True, (f"Volume set to {pct}%." if lang == "en" else f"تم ضبط الصوت على {pct}%.")
+        unmute_ok, unmute_out = _run_subcommand(["pactl", "set-sink-mute", "@DEFAULT_SINK@", "0"])
+        if unmute_ok:
+            ok, out = _run_subcommand(["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{pct}%"])
+            if ok:
+                return True, (f"Volume set to {pct}%." if lang == "en" else f"تم ضبط الصوت على {pct}%.")
+            last_err = out
+        else:
+            last_err = unmute_out
     if shutil.which("amixer"):
         ok, out = _run_subcommand(["amixer", "sset", "Master", f"{pct}%", "unmute"])
         if ok:
             return True, (f"Volume set to {pct}%." if lang == "en" else f"تم ضبط الصوت على {pct}%.")
+        last_err = out
+    if last_err:
+        return False, last_err
     return False, ("No audio mixer utility found." if lang == "en" else "لم يتم العثور على أداة التحكم بالصوت.")
 
 
@@ -1291,7 +1357,18 @@ def save_note(text: str, lang: str = "en", dry_run: bool = False) -> Tuple[bool,
         return False, (f"Failed to save note: {exc}" if lang == "en" else f"فشل حفظ الملاحظة: {exc}")
 
 
+_TIMERS_LOCK = threading.Lock()
 _ACTIVE_TIMERS: list[threading.Timer] = []
+
+
+def cancel_active_timers() -> int:
+    """Cancel and clear all currently active timers. Returns count cancelled."""
+    with _TIMERS_LOCK:
+        timers = list(_ACTIVE_TIMERS)
+        _ACTIVE_TIMERS.clear()
+    for t in timers:
+        t.cancel()
+    return len(timers)
 
 
 def start_timer(seconds: int, label: str = "", lang: str = "en", dry_run: bool = False) -> Tuple[bool, str]:
@@ -1303,6 +1380,8 @@ def start_timer(seconds: int, label: str = "", lang: str = "en", dry_run: bool =
     if dry_run:
         return True, (f"[DRY-RUN] Timer set for {secs}s." if lang == "en" else f"[تجربة] تم ضبط مؤقت لمدة {secs} ثانية.")
 
+    timer_ref: list[threading.Timer] = []
+
     def _ring():
         try:
             import ui_tts
@@ -1312,11 +1391,20 @@ def start_timer(seconds: int, label: str = "", lang: str = "en", dry_run: bool =
             ui_tts.speak(msg, lang)
         except Exception:
             pass
+        finally:
+            if timer_ref:
+                with _TIMERS_LOCK:
+                    try:
+                        _ACTIVE_TIMERS.remove(timer_ref[0])
+                    except ValueError:
+                        pass
 
     t = threading.Timer(float(secs), _ring)
+    timer_ref.append(t)
     t.daemon = True
+    with _TIMERS_LOCK:
+        _ACTIVE_TIMERS.append(t)
     t.start()
-    _ACTIVE_TIMERS.append(t)
     if lang == "ar":
         return True, f"تم ضبط مؤقت لمدة {secs} ثانية{(' لـ ' + desc) if desc else ''}."
     return True, f"Timer set for {secs} seconds{(' (' + desc + ')') if desc else ''}."
@@ -1334,7 +1422,13 @@ def empty_trash_bin(dry_run: bool = False, lang: str = "en") -> Tuple[bool, str]
     return False, (f"Failed to empty trash: {out}" if lang == "en" else f"فشل تفريغ السلة: {out}")
 
 
-def find_user_files(query: str, lang: str = "en") -> Tuple[bool, str]:
+def find_user_files(
+    query: str,
+    lang: str = "en",
+    max_depth: int = 4,
+    max_entries: int = 5000,
+    budget_sec: float = 0.6,
+) -> Tuple[bool, str]:
     """Safely search for files by name inside ~/SoundOS_Files, Documents, Downloads, Desktop."""
     q = (query or "").strip().lower()
     if not q or "/" in q or "\\" in q or ".." in q:
@@ -1347,13 +1441,23 @@ def find_user_files(query: str, lang: str = "en") -> Tuple[bool, str]:
     ]
     matches = []
     seen = set()
+    visited = 0
+    deadline = time.monotonic() + max(0.05, float(budget_sec))
     for root in roots:
-        if not root.is_dir():
+        if not root.is_dir() or visited >= max_entries or time.monotonic() >= deadline:
             continue
         root_real = root.resolve()
+        base_depth = len(root_real.parts)
         for dirpath, dirnames, filenames in os.walk(root_real, followlinks=False):
-            dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+            if visited >= max_entries or time.monotonic() >= deadline:
+                break
+            depth = len(Path(dirpath).parts) - base_depth
+            if depth >= max_depth:
+                dirnames[:] = []
+            else:
+                dirnames[:] = [d for d in dirnames if not d.startswith(".")]
             for fn in filenames:
+                visited += 1
                 if q in fn.lower():
                     p = str(Path(dirpath) / fn)
                     if p not in seen:
@@ -1361,6 +1465,8 @@ def find_user_files(query: str, lang: str = "en") -> Tuple[bool, str]:
                         matches.append(p)
                         if len(matches) >= 5:
                             break
+                if visited >= max_entries or time.monotonic() >= deadline:
+                    break
             if len(matches) >= 5:
                 break
         if len(matches) >= 5:

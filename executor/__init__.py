@@ -26,12 +26,20 @@ _SUB_COMMAND_TIMEOUT = 0.85  # sub-commands must complete within this
 CONFIG_PATH = Path(__file__).parent / "apps.json"
 _SAFE_BINARY = re.compile(r"[a-z0-9][a-z0-9._+-]{0,40}")
 
-# Load application and folder configurations
-try:
-    with open(CONFIG_PATH, "r", encoding="utf-8") as f:
-        APP_CONFIG = json.load(f)
-except Exception:
-    APP_CONFIG = {"apps": {}, "folders": {}}
+def _load_app_config(path: Path) -> Dict[str, Any]:
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict) and isinstance(data.get("apps"), dict):
+            if not isinstance(data.get("folders"), dict):
+                data["folders"] = {}
+            return data
+    except Exception:
+        pass
+    return {"apps": {}, "folders": {}}
+
+
+APP_CONFIG = _load_app_config(CONFIG_PATH)
 
 
 _POLICY_CACHE = None
@@ -668,11 +676,18 @@ def _set_last_meta(status: str, operation_id: str) -> None:
         _LAST_RESULT_META["operation_id"] = operation_id
 
 
-def _run_with_timeout(func: Callable, timeout_sec: float, *args, **kwargs) -> Tuple[bool, str]:
+def _run_with_timeout(
+    func: Callable,
+    timeout_sec: float,
+    *args,
+    cancel_event: threading.Event | None = None,
+    **kwargs,
+) -> Tuple[bool, str]:
     """
     Run a function with a hard timeout using threading.
     Returns (success, result_or_error_message).
     Handler functions return (bool, str) tuples.
+    Sets `cancel_event` (when provided) if the deadline expires while the worker is still alive.
     """
     result_queue = queue.Queue()
 
@@ -689,6 +704,8 @@ def _run_with_timeout(func: Callable, timeout_sec: float, *args, **kwargs) -> Tu
     thread.join(timeout=timeout_sec)
 
     if thread.is_alive():
+        if cancel_event is not None:
+            cancel_event.set()
         # Timeout exceeded
         return False, "Command execution timed out."  # Will be localized by caller
 
@@ -713,26 +730,36 @@ def execute(command: dict) -> dict:
     - Enforces 1-second execution timeout with user-facing error messages (CONTRACT.md §7).
     """
     t0 = time.monotonic()
+    op_id = uuid.uuid4().hex[:12]
+
+    def _finish(ok: bool, msg: str, status: str) -> dict:
+        _set_last_meta(status, op_id)
+        return {"success": bool(ok), "message": msg}
+
     try:
         if not isinstance(command, dict):
-            return {"success": False, "message": "Invalid command format."}
+            return _finish(False, "Invalid command format.", "failed")
 
         intent = command.get("intent")
-        params = command.get("params") or {}
-        if not isinstance(params, dict):
+        raw_params = command.get("params")
+        if raw_params is None:
             params = {}
+        elif not isinstance(raw_params, dict):
+            return _finish(False, "Invalid parameters: Expected a dictionary.", "failed")
+        else:
+            params = raw_params
 
         lang = command.get("lang") or "en"
         dry_run = os.getenv("SOUNDOS_DRY_RUN") == "1"
 
         if intent in _blocked_intents() and not dry_run:
             msg = "مش مسموح." if lang == "ar" else "Not allowed."
-            return {"success": False, "message": msg}
+            return _finish(False, msg, "failed")
 
         # Strict per-intent parameter validation (NEW)
         valid, err_msg = _validate_params(intent, params, lang)
         if not valid:
-            return {"success": False, "message": err_msg}
+            return _finish(False, err_msg, "failed")
 
         # Direct approval enforcement for dangerous commands (Slide 7 & 9)
         # Requires a single-use, intent+params-bound approval token from safety.issue_approval_token()
@@ -740,12 +767,12 @@ def execute(command: dict) -> dict:
             from safety import consume_approval_token
             if not consume_approval_token(command.get("approval_token"), intent, params):
                 msg = "Direct approval required for dangerous action." if lang == "en" else "يتطلب هذا الإجراء موافقة صريحة للأمان."
-                return {"success": False, "message": msg}
+                return _finish(False, msg, "failed")
 
         handler = DISPATCH_TABLE.get(intent)
         if not handler:
             msg = f"Unknown or unsupported intent: '{intent}'" if lang == "en" else f"أمر غير مدعوم أو غير معروف: '{intent}'"
-            return {"success": False, "message": msg}
+            return _finish(False, msg, "failed")
 
         # Execute handler with timeout enforcement
         # A timeout only means "no answer in time": the worker thread is NOT cancelled and the action may still
@@ -754,41 +781,47 @@ def execute(command: dict) -> dict:
         timeout_msg_ar = "انتهت مهلة انتظار النتيجة، وقد يكون الأمر لا يزال يعمل (لم يتم إلغاؤه)."
         timeout_msg = timeout_msg_en if lang == "en" else timeout_msg_ar
 
-        op_id = uuid.uuid4().hex[:12]
         op_key = (str(intent), json.dumps(params, sort_keys=True, ensure_ascii=False))
         with _ACTIVE_OPS_LOCK:
             if op_key in _ACTIVE_OPS:
-                _set_last_meta("in_progress", op_id)
                 busy_msg = (
                     "This command is already running; please wait."
                     if lang == "en"
                     else "هذا الأمر قيد التنفيذ بالفعل؛ انتظر قليلاً."
                 )
-                return {"success": False, "message": busy_msg}
+                return _finish(False, busy_msg, "in_progress")
             _ACTIVE_OPS.add(op_key)
 
-        timed_out_flag = False
+        cancel_event = threading.Event()
         try:
+            import inspect
+            try:
+                sig = inspect.signature(handler)
+                accepts_cancel = "cancel_event" in sig.parameters or any(
+                    p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+                )
+            except (TypeError, ValueError):
+                accepts_cancel = False
+
             def _guarded_run():
-                nonlocal timed_out_flag
                 try:
+                    if accepts_cancel:
+                        return handler(params, lang, dry_run, cancel_event=cancel_event)
                     return handler(params, lang, dry_run)
                 finally:
                     with _ACTIVE_OPS_LOCK:
                         _ACTIVE_OPS.discard(op_key)
 
-            success, message = _run_with_timeout(_guarded_run, _MAX_EXECUTION_SECS)
+            success, message = _run_with_timeout(_guarded_run, _MAX_EXECUTION_SECS, cancel_event=cancel_event)
         except Exception:
             with _ACTIVE_OPS_LOCK:
                 _ACTIVE_OPS.discard(op_key)
             raise
 
         if not success and "timed out" in message.lower():
-            _set_last_meta("timeout", op_id)
-            return {"success": False, "message": timeout_msg}
+            return _finish(False, timeout_msg, "timeout")
 
-        _set_last_meta("success" if success else "failed", op_id)
-        return {"success": bool(success), "message": message}
+        return _finish(bool(success), message, "success" if success else "failed")
 
     except Exception as exc:
         # Guarantee: Never crash or raise an unhandled exception
@@ -797,7 +830,7 @@ def execute(command: dict) -> dict:
         if isinstance(command, dict) and command.get("lang"):
             lang = str(command["lang"])
         err_msg = f"Execution error: {exc}" if lang == "en" else f"خطأ في التنفيذ: {exc}"
-        return {"success": False, "message": err_msg}
+        return _finish(False, err_msg, "failed")
     finally:
         elapsed = time.monotonic() - t0
         intent_label = command.get("intent", "?") if isinstance(command, dict) else "?"

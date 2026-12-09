@@ -114,11 +114,11 @@ def test_subprocess_timeout_terminates_child_process_group(tmp_path):
     ok, msg = actions._run_subcommand([sys.executable, "-c", script], timeout_sec=0.35)
     assert ok is False and "timed out" in msg.lower()
     time.sleep(0.1)
-    if pid_file.exists():
-        child_pid = int(pid_file.read_text().strip())
-        with pytest.raises(ProcessLookupError):
-            import os
-            os.kill(child_pid, 0)
+    assert pid_file.exists(), "Child process did not write pid_file before timeout"
+    child_pid = int(pid_file.read_text().strip())
+    with pytest.raises(ProcessLookupError):
+        import os
+        os.kill(child_pid, 0)
 
 
 # --- F-04, F-05, F-12: Confirmation timeout & skipped != success ---

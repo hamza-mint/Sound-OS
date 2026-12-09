@@ -380,6 +380,8 @@ def r_create_file(t):
 
 
 def r_open_folder(t):
+    if has(_TELEGRAM_DESKTOP, t):
+        return None
     if not has(OPEN_NAV, t):
         # a folder name said ALONE ("downloads", "the documents", "المستندات") opens it, like a bare app name does.
         # Exact match only: "play music" must stay play_media, not "open the music folder".
@@ -564,7 +566,7 @@ def _find_website(t):
 
 
 def r_open_website(t):
-    if has(CLOSE, t):
+    if has(CLOSE, t) or has(_TELEGRAM_DESKTOP, t):
         return None
     url = _find_website(t)
     if not url:
@@ -641,7 +643,16 @@ def r_logout(t):
     return None
 
 
+_INFO_QUESTION = re.compile(
+    r"^\s*(?:what|how|why|when|where|which|who|explain|tell me about)\b|"
+    r"^\s*(?:ايه|ما\s+هو|ما\s+هي|ما\s+معني|ليه|ازاي|كيف|اشرح|وضح|يعني\s+ايه)\b|"
+    r"\b(?:what\s+is|what\s+are|what\s+does|how\s+to|how\s+do|why\s+does|explain|ايه\s+هو|ما\s+هو|ما\s+معني|يعني\s+ايه|اشرح)\b"
+)
+
+
 def r_sleep(t):
+    if _INFO_QUESTION.search(t):
+        return None
     if has(_SLEEP_EXACT, t):
         return ("sleep", {})
     return None
@@ -1027,6 +1038,12 @@ def parse(text, lang=None, allow_llm=True):
     if NEGATED.search(N(raw)):
         return _out("unknown", {}, lang, raw)
     t = _prepare(raw)
+    if _INFO_QUESTION.search(t):
+        for q_rule in (r_web_search, r_get_time, r_get_battery, r_system_status):
+            hit = q_rule(t)
+            if hit:
+                return _out(hit[0], hit[1], lang, raw)
+        return _out("unknown", {}, lang, raw)
     for rule in RULES:
         hit = rule(t)
         if hit:
@@ -1112,6 +1129,7 @@ NO = W("لا", "لاء", "الغي", "الغاء", "بلاش", "مش عايز", 
 
 
 MAX_ANSWER_WORDS = 4      # "yes", "ايوه اكيد", "yes go ahead". A long transcript is noise or leaked prompt, not an answer
+_NEG_CONFIRM = re.compile(r"\b(?:مش|ما)\b|\b(?:not|never|don ?t)\b")
 
 
 def parse_yes_no(text):
@@ -1121,5 +1139,7 @@ def parse_yes_no(text):
     t = N(text if isinstance(text, str) else "")
     if len(t.split()) > MAX_ANSWER_WORDS:
         return None
+    if _NEG_CONFIRM.search(t):
+        return False
     y, n = has(YES, t), has(NO, t)
     return True if y and not n else False if n and not y else None

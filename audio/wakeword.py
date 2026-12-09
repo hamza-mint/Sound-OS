@@ -268,6 +268,22 @@ def _is_wake_word(text: str) -> bool:
 
 
 DEFAULT_MAX_SECONDS = 2.2
+DEFAULT_WAKE_SILENCE_BLOCKS = 7
+MIN_WAKE_SILENCE_BLOCKS, MAX_WAKE_SILENCE_BLOCKS = 1, 100
+
+
+def get_wake_silence_blocks() -> int:
+    """Read SOUNDOS_WAKE_SILENCE_BLOCKS safely; invalid or <= 0 values fall back to 7, clamped to [1, 100]."""
+    raw = os.environ.get("SOUNDOS_WAKE_SILENCE_BLOCKS")
+    if raw is None or raw.strip() == "":
+        return DEFAULT_WAKE_SILENCE_BLOCKS
+    try:
+        val = int(raw.strip())
+    except (ValueError, TypeError):
+        return DEFAULT_WAKE_SILENCE_BLOCKS
+    if val < MIN_WAKE_SILENCE_BLOCKS:
+        return DEFAULT_WAKE_SILENCE_BLOCKS
+    return min(val, MAX_WAKE_SILENCE_BLOCKS)
 MIN_MAX_SECONDS, MAX_MAX_SECONDS = 0.8, 5.0
 
 
@@ -573,7 +589,7 @@ def _wait_phrase_or_enter() -> bool:
             # Utterance finished on trailing silence (~360 ms, configurable) or max duration (~2.2 s)
             wake_max_sec = get_wake_max_seconds()
             max_frames = int(wake_max_sec * 1000 / BLOCK_MS)
-            wake_silence_blocks = int(os.environ.get("SOUNDOS_WAKE_SILENCE_BLOCKS", "7"))
+            wake_silence_blocks = get_wake_silence_blocks()
             if silent_run >= wake_silence_blocks or len(speech_frames) >= max_frames:
                 # Discard ultra-short click/noise spikes (< 240 ms = 8 blocks)
                 if len(speech_frames) >= 8:
@@ -668,12 +684,24 @@ def _wait_energy_or_enter() -> bool:
         noise_frames = []  # For spectral threshold
         loud_run = 0
         calibrated = False
+        try:
+            echo_tail = max(0.0, float(os.environ.get("SOUNDOS_ECHO_TAIL", "0.35")))
+        except ValueError:
+            echo_tail = 0.35
+        echo_block_until = 0.0
         while True:
             block = mic.read()
             if block is None:
                 return False
             if _enter_pressed():
                 return True
+            if _tts_is_speaking():
+                echo_block_until = time.monotonic() + echo_tail
+                loud_run = 0
+                continue
+            if time.monotonic() < echo_block_until:
+                loud_run = 0
+                continue
             level = rms(block)
             block_np = np.frombuffer(block[: len(block) - (len(block) % 2)], dtype=np.int16).astype(np.float64)
 
@@ -698,16 +726,17 @@ def _wait_energy_or_enter() -> bool:
         mic.close()
 
 
-def _wait_enter_only() -> None:
-    """Last resort when there is no microphone."""
+def _wait_enter_only() -> bool:
+    """Last resort when there is no microphone. Returns True only if Enter was actually pressed."""
     if _stdin_is_tty():
         _log("No microphone available - press Enter to continue...")
         try:
-            sys.stdin.readline()
-            return
+            line = sys.stdin.readline()
+            return bool(line)
         except (OSError, ValueError):
             pass
     time.sleep(1.0)      # no mic and no TTY: avoid a busy loop in callers
+    return False
 
 
 # --------------------------------------------------------------------------- #
@@ -728,8 +757,7 @@ def wait_for_wake_word() -> bool:
                 _log(f"openwakeword loop failed: {exc}")
         if _wait_phrase_or_enter():
             return True
-        _wait_enter_only()
-        return True
+        return bool(_wait_enter_only())
     except Exception as exc:
         _log(f"wait_for_wake_word error: {exc}")
         try:

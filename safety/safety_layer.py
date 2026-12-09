@@ -3,6 +3,7 @@ import logging
 import logging.handlers
 import math
 import os
+import threading
 import time
 from typing import Dict, Any, Callable, Optional
 
@@ -44,8 +45,8 @@ YES_WORDS = {
     "موافق", "نفذ", "تمام", "yes", "yeah", "yep", "sure", "confirm", "ok"
 }
 NO_WORDS = {
-    "لا", "لأ", "لأه", "الغاء", "إلغاء", "كنسل", "وقف", "بلاش",
-    "no", "nope", "cancel", "stop", "abort"
+    "لا", "لأ", "لأه", "لاء", "مش", "ما", "الغاء", "إلغاء", "كنسل", "وقف", "بلاش",
+    "no", "nope", "not", "never", "don't", "dont", "cancel", "stop", "abort"
 }
 
 CANONICAL_FOLDERS = {
@@ -90,12 +91,14 @@ class SafetyLayer:
         self.safe_directories = [os.path.realpath(os.path.expanduser(d)) for d in raw_dirs]
 
         # قاموس لحفظ وقت آخر تنفيذ لكل أمر خطير لتطبيق الـ Cooldown
+        self._cooldown_lock = threading.Lock()
         self.last_dangerous_time: Dict[str, float] = {}
 
     def notify_confirmed(self, intent: str) -> None:
         """Record dangerous command confirmation timestamp to enforce cooldown."""
         if intent in self.dangerous_intents:
-            self.last_dangerous_time[intent] = time.monotonic()
+            with self._cooldown_lock:
+                self.last_dangerous_time[intent] = time.monotonic()
             logger.info(f"COOLDOWN_ACTIVATED | intent={intent} | duration={self.cooldown_seconds}s")
 
     @staticmethod
@@ -104,7 +107,9 @@ class SafetyLayer:
         if os.path.exists(path):
             try:
                 with open(path, "r", encoding="utf-8") as f:
-                    return json.load(f)
+                    data = json.load(f)
+                if isinstance(data, dict):
+                    return data
             except Exception:
                 pass
         return {
@@ -153,9 +158,12 @@ class SafetyLayer:
         reg_path = os.path.join(base, "soundos", "created_files.json")
         try:
             with open(reg_path, "r", encoding="utf-8") as f:
-                created = {os.path.realpath(str(p)) for p in json.load(f)}
+                data = json.load(f)
+            if not isinstance(data, list):
+                return False
+            created = {os.path.realpath(p) for p in data if isinstance(p, str) and p}
             return real_target in created
-        except (OSError, json.JSONDecodeError):
+        except (OSError, json.JSONDecodeError, TypeError, ValueError):
             return False
 
     def _is_safe_path(self, target_path: str, intent: Optional[str] = None) -> bool:
@@ -200,11 +208,11 @@ class SafetyLayer:
             if not app:
                 return False, f"Missing 'app' parameter for intent '{intent}'."
             if app in self.blocked_apps:
-                return False, f"App '{app}' is blacklisted/not allowed."
+                return False, "App is blacklisted/not allowed."
             if app not in self.allowed_apps:
                 from executor.actions import discover_desktop_app
                 if intent != "open_app" or discover_desktop_app(app) is None:
-                    return False, f"App '{app}' is blacklisted/not allowed."
+                    return False, "App is blacklisted/not allowed."
 
         # 2. فحص المسارات في أوامر الملفات والمجلدات
         elif intent in {"create_file", "delete_file", "open_folder"}:
@@ -220,12 +228,12 @@ class SafetyLayer:
                 return False, f"Missing name/path parameter for intent '{intent}'."
 
             if not self._is_safe_path(raw_path, intent=intent):
-                return False, f"Security violation: Path '{raw_path}' is outside safe directories."
+                return False, "Security violation: Path is outside safe directories."
 
         elif intent in {"wifi_toggle", "bluetooth_toggle"}:
             state = str(params.get("state", "status")).strip().lower()
             if state not in {"on", "off", "status"}:
-                return False, f"Invalid state '{state}' for '{intent}'."
+                return False, f"Invalid state for '{intent}'."
 
         elif intent in {"set_volume", "set_brightness"}:
             try:
@@ -233,7 +241,7 @@ class SafetyLayer:
             except (TypeError, ValueError):
                 return False, f"Missing or invalid 'level' parameter for '{intent}'."
             if lvl < 0 or lvl > 100:
-                return False, f"Level '{lvl}' out of range (0..100)."
+                return False, "Level out of range (0..100)."
 
         elif intent == "media_control":
             if str(params.get("action", "")).strip().lower() not in {"play_pause", "next", "previous", "stop"}:
@@ -300,20 +308,22 @@ class SafetyLayer:
             return False, "No confirmation heard within 5 seconds. Command cancelled."
 
         reply = str(user_response).strip().lower()
-        tokens = set(reply.split())
+        import re as _re
+        clean_reply = _re.sub(r"[^\w\s\u0621-\u064A']", " ", reply)
+        tokens = set(clean_reply.split())
 
         # رد طويل = ضوضاء أو نص متسرب من الـ STT وليس جواباً: لا يكفي أبداً للموافقة على أمر خطير
-        if len(reply.split()) > 4:
+        if len(clean_reply.split()) > 4:
             return False, f"Ambiguous confirmation response (too long). Command cancelled for safety."
 
-        # أسبقية لكلمات الرفض (لو قال: "لأ مش موافق" يرفض فوراً)
+        # أسبقية لكلمات الرفض والنفي (لو قال: "لأ مش موافق" أو "مش موافق" يرفض فوراً)
         if tokens.intersection(NO_WORDS):
-            return False, f"User explicitly rejected dangerous command '{intent}' (said: '{reply}')."
+            return False, f"User explicitly rejected dangerous command '{intent}'."
 
         if tokens.intersection(YES_WORDS):
             return True, f"User confirmed dangerous command '{intent}' within {elapsed:.1f}s."
 
-        return False, f"Ambiguous confirmation response '{reply}'. Command cancelled for safety."
+        return False, "Ambiguous confirmation response. Command cancelled for safety."
 
     def check(
         self,
@@ -331,9 +341,13 @@ class SafetyLayer:
             return self._reject({}, "Invalid input: Expected a JSON dictionary.", "block")
 
         intent = str(parsed_command.get("intent", "")).strip()
-        params = parsed_command.get("params", {})
-        if not isinstance(params, dict):
+        raw_params = parsed_command.get("params")
+        if raw_params is None:
             params = {}
+        elif not isinstance(raw_params, dict):
+            return self._reject(parsed_command, "Invalid parameters: Expected a dictionary.", "block")
+        else:
+            params = raw_params
         lang = str(parsed_command.get("lang", "en")).strip()
         raw_text = str(parsed_command.get("raw_text", "")).strip()
         raw_conf = parsed_command.get("confidence")
@@ -377,49 +391,50 @@ class SafetyLayer:
 
         # الفلتر 5 و 6: إجراءات الأوامر الخطيرة (shutdown, delete_file)
         if intent in self.dangerous_intents:
-            now = time.monotonic()
-            last_exec = self.last_dangerous_time.get(intent)
+            with self._cooldown_lock:
+                now = time.monotonic()
+                last_exec = self.last_dangerous_time.get(intent)
 
-            # الفلتر 5: فحص الـ Cooldown
-            if last_exec is not None and (now - last_exec) < self.cooldown_seconds:
-                wait_left = int(self.cooldown_seconds - (now - last_exec))
-                msg = f"Cooldown active for dangerous intent '{intent}'. Try again in {wait_left}s."
-                return self._reject(parsed_command, msg, "block")
+                # الفلتر 5: فحص الـ Cooldown
+                if last_exec is not None and (now - last_exec) < self.cooldown_seconds:
+                    wait_left = int(self.cooldown_seconds - (now - last_exec))
+                    msg = f"Cooldown active for dangerous intent '{intent}'. Try again in {wait_left}s."
+                    return self._reject(parsed_command, msg, "block")
 
-            # الفلتر 6: التحقق من التأكيد
-            # أ) لو تم تمرير listen_yes_no_fn -> تأكيد تفاعلي فوري
-            if listen_yes_no_fn is not None:
-                confirmed, confirm_msg = self._ask_confirmation(
-                    intent=intent,
-                    lang=lang,
-                    speak_fn=speak_fn,
-                    update_state_fn=update_state_fn,
-                    listen_yes_no_fn=listen_yes_no_fn,
-                )
-                if not confirmed:
-                    return self._reject(parsed_command, confirm_msg, "block")
+                # الفلتر 6: التحقق من التأكيد
+                # أ) لو تم تمرير listen_yes_no_fn -> تأكيد تفاعلي فوري
+                if listen_yes_no_fn is not None:
+                    confirmed, confirm_msg = self._ask_confirmation(
+                        intent=intent,
+                        lang=lang,
+                        speak_fn=speak_fn,
+                        update_state_fn=update_state_fn,
+                        listen_yes_no_fn=listen_yes_no_fn,
+                    )
+                    if not confirmed:
+                        return self._reject(parsed_command, confirm_msg, "block")
 
-                self.last_dangerous_time[intent] = time.monotonic()
-            else:
-                # ب) معيار CONTRACT.md: إرجاع decision="confirm" لـ main.py ليسأل المستخدم
-                if intent == "shutdown":
-                    confirm_prompt = "Shut down computer? Yes or no." if lang == "en" else "هل تريد إيقاف تشغيل الكمبيوتر؟"
-                elif intent == "restart":
-                    confirm_prompt = "Restart computer? Yes or no." if lang == "en" else "هل تريد إعادة تشغيل الكمبيوتر؟"
-                elif intent == "logout":
-                    confirm_prompt = "Log out of your session? Yes or no." if lang == "en" else "هل تريد تسجيل الخروج من الجلسة؟"
-                elif intent == "empty_trash":
-                    confirm_prompt = "Empty the trash permanently? Yes or no." if lang == "en" else "هل تريد تفريغ سلة المهملات نهائياً؟"
+                    self.last_dangerous_time[intent] = time.monotonic()
                 else:
-                    confirm_prompt = "Are you sure?" if lang == "en" else "متأكد؟"
-                logger.info(f"CONFIRM_REQUIRED | intent={intent} | prompt='{confirm_prompt}'")
-                return {
-                    "decision": "confirm",
-                    "message": confirm_prompt,
-                    "approved": False,
-                    "reason": "Requires confirmation for dangerous command.",
-                    "command": parsed_command,
-                }
+                    # ب) معيار CONTRACT.md: إرجاع decision="confirm" لـ main.py ليسأل المستخدم
+                    if intent == "shutdown":
+                        confirm_prompt = "Shut down computer? Yes or no." if lang == "en" else "هل تريد إيقاف تشغيل الكمبيوتر؟"
+                    elif intent == "restart":
+                        confirm_prompt = "Restart computer? Yes or no." if lang == "en" else "هل تريد إعادة تشغيل الكمبيوتر؟"
+                    elif intent == "logout":
+                        confirm_prompt = "Log out of your session? Yes or no." if lang == "en" else "هل تريد تسجيل الخروج من الجلسة؟"
+                    elif intent == "empty_trash":
+                        confirm_prompt = "Empty the trash permanently? Yes or no." if lang == "en" else "هل تريد تفريغ سلة المهملات نهائياً؟"
+                    else:
+                        confirm_prompt = "Are you sure?" if lang == "en" else "متأكد؟"
+                    logger.info(f"CONFIRM_REQUIRED | intent={intent} | prompt='{confirm_prompt}'")
+                    return {
+                        "decision": "confirm",
+                        "message": confirm_prompt,
+                        "approved": False,
+                        "reason": "Requires confirmation for dangerous command.",
+                        "command": parsed_command,
+                    }
 
         # اعتماد الأمر وتجهيز الـ JSON النهائي
         approved_payload = {
@@ -428,7 +443,7 @@ class SafetyLayer:
             "lang": lang,
             "raw_text": raw_text,
         }
-        logger.info(f"APPROVED | intent={intent} | params={params} | text='{raw_text}'")
+        logger.info(f"APPROVED | intent={intent} | param_keys={sorted(params.keys())}")
 
         return {
             "decision": "allow",
@@ -440,9 +455,11 @@ class SafetyLayer:
 
     @staticmethod
     def _reject(cmd: Dict[str, Any], reason: str, decision: str = "block") -> Dict[str, Any]:
-        """تسجيل سبب الرفض في سجل الأمان وإرجاع كائن الرفض."""
+        """تسجيل سبب الرفض في سجل الأمان وإرجاع كائن الرفض بدون تسريب بيانات المستخدم."""
+        import re as _re
         intent = cmd.get("intent", "unknown") if isinstance(cmd, dict) else "malformed"
-        logger.warning(f"REJECTED | intent={intent} | reason={reason}")
+        safe_reason = _re.sub(r"'[^']*'|\"[^\"]*\"|/[^\s]+", "<redacted>", str(reason or ""))
+        logger.warning(f"REJECTED | intent={intent} | reason={safe_reason}")
         return {
             "decision": decision,
             "message": reason,
